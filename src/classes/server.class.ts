@@ -1,17 +1,17 @@
-import { Server } from 'http';
+import { Server as ServerHTTP } from 'http';
 import crypto from 'crypto';
-import WebsocketClientServer from './websocket-client-server.class';
+import Socket from './socket.class';
 
-export default class WebsocketServer {
-    public clients: { [uuid: string]: WebsocketClientServer } = {};
-    private handlers: { open?: Array<(client: WebsocketClientServer) => void> } = {};
+export default class Server {
+    public sockets: { [uuid: string]: Socket } = {};
+    private handlers: { connection?: Array<(uuid: string, client: Socket, handshakeData: any) => Promise<void> | void> } = {};
 
-    constructor(server: Server) {
+    listen(server: ServerHTTP) {
         // Aggiungo l'evento di upgrade, per l'handshake standard tra WebSocket
         server.on('upgrade',
             (req, socket) => {
                 // Creo un client e genero un uuid identificativo
-                const client = WebsocketClientServer.fromUpgradeRequest(req, socket);
+                const client = Socket.fromUpgradeRequest(req, socket);
                 const uuid = crypto.randomUUID();
 
                 // Se la creazione del client non va a buon fine, esco dalla funzione
@@ -19,18 +19,23 @@ export default class WebsocketServer {
                     return;
 
                 // Salvo il client
-                this.clients[uuid] = client;
+                this.sockets[uuid] = client;
+
+                // Aggiungo l'handler per sollevare l'evento della connessione all'handshake
+                client.on('handshake',
+                    (handshakeData) => {
+                        // Sollevo l'evento per il websocket appena connesso
+                        this.raise('connection', [uuid, client, handshakeData]);
+                    }
+                )
 
                 // Aggiungo l'handler per rimuovere il client alla disconnessione
                 client.on('close',
                     () => {
                         // Rimuovo il client
-                        delete this.clients[uuid];
+                        delete this.sockets[uuid];
                     }
                 )
-
-                // Sollevo l'evento per il websocket appena connesso
-                this.raise('open', client);
             }
             
         )
@@ -42,7 +47,7 @@ export default class WebsocketServer {
      * @param type Il tipo di evento
      * @param handler La funzione da richiamare all'emmissione dell'evento
      */
-    public on(type: 'open', handler: (client: WebsocketClientServer) => void): void {
+    public on(type: 'connection', handler: (uuid: string, client: Socket, handshakeData: any) => Promise<void> | void): void {
         // Mi assicuro che l'array sia inizializzato
         if(this.handlers[type] == undefined)
             this.handlers[type] = [];
@@ -56,7 +61,7 @@ export default class WebsocketServer {
      * @param type Il tipo di evento
      * @param handler La funzione da rimuovere o, se non specificata, rimuove tutti gli handler
      */
-    public off(type: 'open', handler: (client: WebsocketClientServer) => void): void {
+    public off(type: 'connection', handler: (uuid: string, client: Socket, handshakeData: any) => Promise<void> | void): void {
         // Se non è presente un handler da eliminare
         if(handler == undefined) {
             // Rimuovo tutti gli handler del tipo specificato
@@ -86,14 +91,14 @@ export default class WebsocketServer {
      * @param type Il tipo di evento
      * @param data Il parametro da passare agli handler
      */
-    private raise(type: 'open', client: WebsocketClientServer): void {
+    private raise(type: 'connection', [uuid, client, handshakeData]: [string, Socket, any]): void {
         // Estrapolo gli handlers del tipo specificato
         const handlers = (this.handlers[type] ?? []);
 
         // Per ogni handler, lo richiamo con il testo specificato
         for(const handler of handlers) {
             // Richiamo l'handler
-            handler(client as any);
+            handler.call(undefined, ...[uuid, client, handshakeData]);
         }
     }
 }

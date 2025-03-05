@@ -1,11 +1,11 @@
-import WebsocketClientServer from "./classes/websocket-client-server.class";
-import WebsocketServer from "./classes/websocket-server.class";
+import Socket from "./classes/socket.class";
+import Server from "./classes/server.class";
 
-import WebsocketClient from './classes/websocket-client.class';
+import Client from './classes/client.class';
 
 export {
-    WebsocketServer,
-    WebsocketClientServer,
+    Server,
+    Socket,
 
-    WebsocketClient
+    Client
 }

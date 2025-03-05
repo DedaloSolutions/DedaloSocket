@@ -2,7 +2,7 @@ import { IncomingMessage } from 'http';
 import internal from 'stream';
 import crypto from 'crypto';
 
-export default class WebsocketClientServer {
+export default class Socket {
     private status: 'handshake' | 'open' | 'closing' | 'closed' = 'handshake';
     
     private readonly pingInterval: number = 5 * 1000;  // Ogni quanto inviare un segnale di ping, in ms, dall'ultimo messaggio ricevuto
@@ -12,10 +12,13 @@ export default class WebsocketClientServer {
     private requestId: number = 1;
     private pendingRequests: { [id: number]: (data: any) => void } = {};
 
+    public data: { [key: string]: any } = {};
+
     private handlers: {
         handshake?: Array<(data: any) => boolean>,
         error?: Array<(text: string) => void>,
-        close?: Array<(data: { code: number, reason: string }) => void>
+        close?: Array<(data: { code: number, reason: string }) => void>,
+        '*'?: Array<(type: string, data: any) => void>
     } & {
         [eventName: string]: Array<(data: any) => any>
     } = {};
@@ -328,22 +331,10 @@ export default class WebsocketClientServer {
                 // Se il socket non ha ancora completato l'handshake
                 if(this.status === 'handshake') {
                     // Ottengo i dati associati all'handshake
-                    const handshakeData = this.decode(payload);
+                    const data = this.decode(payload);
 
-                    // Per ogni handler dell'evento 'handshake'
-                    for(const handler of (this.handlers['handshake'] || [])) {
-                        // Richiamo l'handler
-                        const result = handler.call(undefined, handshakeData);
-
-                        // Se la funzione restituisce false
-                        if(result === false) {
-                            // Chiudo la connessione
-                            this.disconnect(1000, '', null);
-
-                            // Esco dalla funzione
-                            return;
-                        }
-                    }
+                    // Sollevo l'evento per l'handshake
+                    this.raise('handshake', data);
 
                     // Aggiorno lo stato
                     this.status = 'open';
@@ -374,7 +365,7 @@ export default class WebsocketClientServer {
                     const eventName = payload.slice(2, 2 + eventNameLength).toString('utf-8');
 
                     // Mi assicuro che non sia un evento gestito dalla classe
-                    if(['handshake', 'open', 'error', 'close'].includes(eventName)) {
+                    if(['handshake', 'open', 'error', 'close', '*'].includes(eventName)) {
                         // Sollevo un'errore
                         this.raise('error', new Error(`Received a request with eventName ${eventName}; This is non-standard: someone is trying to hack the protocol?`));
 
@@ -387,12 +378,12 @@ export default class WebsocketClientServer {
 
 
                     // Ottengo gli handler collegati a quell'evento
-                    const handlers = this.handlers[eventName] ?? [];
+                    const specificHandlers = this.handlers[eventName] ?? [];
 
                     // Per ogni handler
                     let answered: boolean = false;
 
-                    for(const handler of handlers) {
+                    for(const handler of specificHandlers) {
                         // Richiamo l'handler
                         const result = handler.call(undefined, body);
 
@@ -406,6 +397,16 @@ export default class WebsocketClientServer {
                             this.send('binary', frame);
                         }
                     }
+
+
+                    // Ottengo gli handler generici
+                    const genericHandlers = this.handlers['*'] ?? [];
+
+                    // Per ogni handler generico
+                    for(const handler of genericHandlers)
+                        // Richiamo l'handler
+                        handler.call(undefined, eventName, body);
+
 
                     // Verifico se era necessaria una risposta ma non ho trovato nessun handler
                     if(!answered && id !== 0)
@@ -569,11 +570,12 @@ export default class WebsocketClientServer {
      * @param type Il tipo di evento
      * @param handler La funzione da richiamare all'emmissione dell'evento
      */
+    public on(type: 'handshake', handler: (data: any) => void): void;
     public on(type: 'error', handler: (error: Error) => void): void;
-    public on(type: 'close', handler: (data: { code: number, reason: string }) => void): void
-    public on(type: 'handshake', handler: (data: any) => boolean): void
-    public on(type: string, handler: (data: any) => any): void
-    public on(type: string, handler: ((error: Error) => void) | ((data: { code: number, reason: string }) => void) | ((data: any) => boolean) | ((data: any) => any)): void {
+    public on(type: 'close', handler: (data: { code: number, reason: string }) => void): void;
+    public on(type: '*', handler: (data: any) => void): void;
+    public on(type: string, handler: (data: any) => any): void;
+    public on(type: string, handler: ((data: any) => void) | ((error: Error) => void) | ((data: { code: number, reason: string }) => void) | ((type: string, data: any) => void) | ((data: any) => any)): void {
         // Mi assicuro che l'array sia inizializzato
         if(this.handlers[type] == undefined)
             this.handlers[type] = [];
@@ -587,11 +589,12 @@ export default class WebsocketClientServer {
      * @param type Il tipo di evento
      * @param handler La funzione da rimuovere o, se non specificata, rimuove tutti gli handler
      */
-    public off(type: 'error', handler: (error: Error) => void): void;
-    public off(type: 'close', handler: (data: { code: number, reason: string }) => void): void
-    public off(type: 'handshake', handler: (data: any) => boolean): void
-    public off(type: string, handler: (data: any) => any): void
-    public off(type: string, handler: ((error: Error) => void) | ((data: { code: number, reason: string }) => void) | ((data: any) => boolean) | ((data: any) => any)): void {
+    public off(type: 'handshake', handler?: (data: any) => void): void;
+    public off(type: 'error', handler?: (error: Error) => void): void;
+    public off(type: 'close', handler?: (data: { code: number, reason: string }) => void): void;
+    public off(type: '*', handler?: (type: string, data: any) => any): void;
+    public off(type: string, handler?: (data: any) => any): void;
+    public off(type: string, handler?: ((data: any) => void) | ((error: Error) => void) | ((data: { code: number, reason: string }) => void) | ((type: string, data: any) => any) | ((data: any) => any)): void {
         // Se non è presente un handler da eliminare
         if(handler == undefined) {
             // Rimuovo tutti gli handler del tipo specificato
@@ -621,17 +624,24 @@ export default class WebsocketClientServer {
      * @param type Il tipo di evento
      * @param data Il parametro da passare agli handler
      */
+    private raise(type: 'handshake', data: any): void;
     private raise(type: 'error', data: Error): void;
-    private raise(type: 'close', data: { code: number, reason: string }): void
-    private raise(type: 'error' | 'close', data: Error | { code: number, reason: string }): void {
+    private raise(type: 'close', data: { code: number, reason: string }): void;
+    private raise(type: 'handshake' | 'error' | 'close', data: Error | { code: number, reason: string } | any): void {
         // Estrapolo gli handlers del tipo specificato
-        const handlers = (this.handlers[type] ?? []);
+        const specificHandlers = (this.handlers[type] ?? []);
 
         // Per ogni handler, lo richiamo con il testo specificato
-        for(const handler of handlers) {
+        for(const handler of specificHandlers)
             // Richiamo l'handler
             handler(data as any);
-        }
+
+        
+        // Estrapolo gli handlers generici
+        const genericHandlers = (this.handlers['*'] ?? []);
+
+        for(const handler of genericHandlers)
+            handler(type, data as any);
     }
 
 
@@ -641,7 +651,7 @@ export default class WebsocketClientServer {
      * @param socket Il socket al quale la richiesta arriva
      * @returns L'istanza di websocket o null, se la richiesta non è valida
      */
-    public static fromUpgradeRequest(req: IncomingMessage, socket: internal.Duplex): WebsocketClientServer | null {
+    public static fromUpgradeRequest(req: IncomingMessage, socket: internal.Duplex): Socket | null {
         // Estrapolo la chiave generata casualmente dal client
         const key = req.headers['sec-websocket-key'];
                     
@@ -672,6 +682,6 @@ export default class WebsocketClientServer {
 
 
         // Restituisco l'istanza di client websocket
-        return new WebsocketClientServer(socket);
+        return new Socket(socket);
     }
 }

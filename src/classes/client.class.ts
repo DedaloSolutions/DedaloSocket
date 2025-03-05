@@ -1,6 +1,6 @@
 import WebSocket from 'ws';
 
-export default class WebsocketClient {
+export default class Client {
     private heartbeatInterval: number = (5 * 1000) + 500;  // L'intervallo nel quale il server manda un ping + l'intervallo di trasporto dal client al server
     private heartbeatTimeout?: NodeJS.Timeout;
 
@@ -17,9 +17,10 @@ export default class WebsocketClient {
     private handlers: {
         open?: Array<(event: WebSocket.Event) => void>,
         error?: Array<(event: WebSocket.ErrorEvent) => void>,
-        close?: Array<(event: WebSocket.CloseEvent) => void>
+        close?: Array<(event: WebSocket.CloseEvent) => void>,
+        '*'?: Array<(type: string, data: any) => void>
     } & {
-        [eventName: string]: Array<(data: any) => any>
+        [eventName: string]: Array<(data: any, callback: (result: any) => Promise<void> | void) => any>
     } = {};
 
 
@@ -223,8 +224,8 @@ export default class WebsocketClient {
             throw new Error('The websocket is not connected');
 
         // Mi assicuro che non sia un evento gestito dalla classe
-        if(['handshake', 'open', 'error', 'close'].includes(eventName))
-            throw new Error('Cannot emit a class internal event as handshake, open, error or close');
+        if(['handshake', 'open', 'error', 'close', '*'].includes(eventName))
+            throw new Error('Cannot emit a class internal event as handshake, open, error, close or "*"');
 
         
         // Se è specificato un callback, ottengo un id univoco e incremento requestId
@@ -345,7 +346,7 @@ export default class WebsocketClient {
             const eventName = data.slice(2, 2 + eventNameLength).toString('utf-8');
 
             // Mi assicuro che non sia un evento gestito dalla classe
-            if(['handshake', 'open', 'error', 'close'].includes(eventName)) {
+            if(['handshake', 'open', 'error', 'close', '*'].includes(eventName)) {
                 // TODO: Sollevo un'errore
 
                 // Esco dalla funzione
@@ -357,26 +358,43 @@ export default class WebsocketClient {
 
 
             // Ottengo gli handler collegati a quell'evento
-            const handlers = this.handlers[eventName] ?? [];
+            const specificHandlers = this.handlers[eventName] ?? [];
 
-            // Per ogni handler
+            // Dichiaro il flag e il callback per gestire la risposta, se richiesta
             let answered: boolean = false;
 
-            for(const handler of handlers) {
-                // Richiamo l'handler
-                const result = handler.call(undefined, payload);
+            const callback = (result: any) => {
+                // Verifico che la richiesta necessiti una risposta e che non sia già stata data
+                if(id === 0 && answered)
+                    return;
 
-                // Se è presente un risultato e la richiesta ha un id
-                if(!answered && result !== undefined && id !== 0) {
-                    // Aggiorno il flag
-                    answered = true;
+                // Verifico che sia presente un risultato
+                if(result === undefined)
+                    return;
 
-                    // Invio il frame di risposta
-                    const frame = Buffer.concat([ Buffer.from([ id & 0x7F ]), this.encode(result) ]);
-                    this.socket?.send(frame);
-                }
+
+                // Invio il frame di risposta
+                const frame = Buffer.concat([ Buffer.from([ id & 0x7F ]), this.encode(result) ]);
+                this.socket?.send(frame);
+
+                // Aggiorno il flag
+                answered = true;
             }
 
+            for(const handler of specificHandlers)
+                // Richiamo l'handler
+                handler.call(undefined, payload, callback);
+
+
+            // Ottengo gli handler generici
+            const genericHandlers = this.handlers['*'] ?? [];
+
+            // Per ogni handler generico
+            for(const handler of genericHandlers)
+                // Richiamo l'handler
+                handler.call(undefined, eventName, payload);
+
+            
             // Verifico se era necessaria una risposta ma non ho trovato nessun handler
             if(!answered && id !== 0) {
                 // TODO: Sollevo un'errore
@@ -434,8 +452,9 @@ export default class WebsocketClient {
     public on(type: 'open', handler: (event: WebSocket.Event) => void): void
     public on(type: 'error', handler: (event: WebSocket.ErrorEvent) => void): void
     public on(type: 'close', handler: (event: WebSocket.CloseEvent) => void): void
-    public on(type: string, handler: (data: any) => any): void
-    public on(type: string, handler: (((event: WebSocket.Event) => void) | ((event: WebSocket.ErrorEvent) => void)) | ((event: WebSocket.CloseEvent) => void) | ((data: any) => any)): void {
+    public on(type: '*', handler: (type: string, data: any) => void): void
+    public on(type: string, handler: (data: any, callback: (result: any) => Promise<void> | void) => any): void
+    public on(type: string, handler: (((event: WebSocket.Event) => void) | ((event: WebSocket.ErrorEvent) => void)) | ((event: WebSocket.CloseEvent) => void) | ((type: string, data: any) => void) | ((data: any, callback: (result: any) => Promise<void> | void) => any)): void {
         // Mi assicuro che l'array sia inizializzato
         if(this.handlers[type] == undefined)
             this.handlers[type] = [];
@@ -452,8 +471,9 @@ export default class WebsocketClient {
     public off(type: 'open', handler?: (event: WebSocket.Event) => void): void
     public off(type: 'error', handler?: (event: WebSocket.ErrorEvent) => void): void
     public off(type: 'close', handler?: (event: WebSocket.CloseEvent) => void): void
-    public off(type: string, handler?: (data: any) => any): void
-    public off(type: string, handler?: (((event: WebSocket.Event) => void) | ((event: WebSocket.ErrorEvent) => void)) | ((event: WebSocket.CloseEvent) => void) | ((data: any) => any)): void {
+    public off(type: '*', handler: (type: string, data: any) => void): void
+    public off(type: string, handler?: (data: any, callback: (result: any) => Promise<void> | void) => any): void
+    public off(type: string, handler?: (((event: WebSocket.Event) => void) | ((event: WebSocket.ErrorEvent) => void)) | ((event: WebSocket.CloseEvent) => void) | ((type: string, data: any) => void) | ((data: any, callback: (result: any) => Promise<void> | void) => any)): void {
         // Se non è presente un handler da eliminare
         if(handler == undefined) {
             // Rimuovo tutti gli handler del tipo specificato
@@ -486,7 +506,7 @@ export default class WebsocketClient {
     private raise(type: 'open', data: WebSocket.Event): void;
     private raise(type: 'error', data: WebSocket.ErrorEvent): void;
     private raise(type: 'close', data: WebSocket.CloseEvent): void;
-    private raise(type: 'open' | 'error' | 'close', data?: WebSocket.Event | WebSocket.ErrorEvent | WebSocket.CloseEvent): void {
+    private raise(type: 'open' | 'error' | 'close', data?: any): void {
         // Estrapolo gli handlers del tipo specificato
         const handlers = (this.handlers[type] ?? []);
 
@@ -494,5 +514,12 @@ export default class WebsocketClient {
         for(const handler of handlers)
             // Richiamo l'handler
             handler(data as any);
+
+
+        // Estrapolo gli handlers generici
+        const genericHandlers = (this.handlers['*'] ?? []);
+
+        for(const handler of genericHandlers)
+            handler(type, data as any);
     }
 }
