@@ -573,7 +573,7 @@ export default class Socket {
     public on(type: 'handshake', handler: (data: any) => void): void;
     public on(type: 'error', handler: (error: Error) => void): void;
     public on(type: 'close', handler: (data: { code: number, reason: string }) => void): void;
-    public on(type: '*', handler: (data: any) => void): void;
+    public on(type: '*', handler: (type: string, data: any) => void): void;
     public on(type: string, handler: (data: any) => any): void;
     public on(type: string, handler: ((data: any) => void) | ((error: Error) => void) | ((data: { code: number, reason: string }) => void) | ((type: string, data: any) => void) | ((data: any) => any)): void {
         // Mi assicuro che l'array sia inizializzato
