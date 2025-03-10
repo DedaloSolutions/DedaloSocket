@@ -3,7 +3,7 @@ import internal from 'stream';
 import crypto from 'crypto';
 
 export default class Socket {
-    private status: 'handshake' | 'open' | 'closing' | 'closed' = 'handshake';
+    private _status: 'handshake' | 'open' | 'closing' | 'closed' = 'handshake';
     
     private readonly pingInterval: number = 5 * 1000;  // Ogni quanto inviare un segnale di ping, in ms, dall'ultimo messaggio ricevuto
     private readonly pingTimeout: number = 2 * 1000;   // Quanto attendere per una risposta pong, in ms; Dev'essere minore del pingInterval
@@ -26,7 +26,11 @@ export default class Socket {
 
     constructor(private socket: internal.Duplex) {
         // Aggiungo tutti gli eventi al socket
-        this.socket.on('data', (data) => this.handle(data));
+        this.socket.on('data',
+            (data) => {
+                this.handle(data);
+            }
+        );
         this.socket.on('error', (err) => this.raise('error', err));
         this.socket.on('close', () => {});
 
@@ -74,12 +78,12 @@ export default class Socket {
 
 
                 // Aggiorno lo stato del socket
-                this.status = 'closing';
+                this._status = 'closing';
         
                 // Se non è specificato un timeout 
                 if(timeout === null) {
                     // Aggiorno lo stato
-                    this.status = 'closed';
+                    this._status = 'closed';
                     
                     // Chiudo la connessione
                     this.socket.end();
@@ -105,7 +109,7 @@ export default class Socket {
 
 
                                 // Aggiorno lo stato
-                                this.status = 'closed';
+                                this._status = 'closed';
 
                                 // Chiudo la connessione
                                 this.socket.end();
@@ -138,6 +142,14 @@ export default class Socket {
                 }
             }
         );
+    }
+
+
+    /**
+     * Ottiene lo stato attuale del websocket
+     */
+    get status(): 'handshake' | 'open' | 'closing' | 'closed' {
+        return this._status;
     }
 
 
@@ -216,7 +228,7 @@ export default class Socket {
      */
     public emit(eventName: string, payload: any, callback?: (response: any) => void, requestTimeout: number = 50 * 1000): void {
         // Mi assicuro che il websocket sia connesso
-        if(this.socket == undefined || this.status !== 'open')
+        if(this.socket == undefined || this._status !== 'open')
             throw new Error('The websocket is not connected');
 
         // Mi assicuro che non sia un evento gestito dalla classe
@@ -329,7 +341,7 @@ export default class Socket {
 
             case 0x2: { // Binary
                 // Se il socket non ha ancora completato l'handshake
-                if(this.status === 'handshake') {
+                if(this._status === 'handshake') {
                     // Ottengo i dati associati all'handshake
                     const data = this.decode(payload);
 
@@ -337,7 +349,7 @@ export default class Socket {
                     this.raise('handshake', data);
 
                     // Aggiorno lo stato
-                    this.status = 'open';
+                    this._status = 'open';
 
                     // Invio un frame vuoto per confermare la fine dell'handshake
                     this.send('binary', Buffer.alloc(0));
@@ -464,7 +476,7 @@ export default class Socket {
     
             case 0x8:
                 // La richiesta è di tipo 'Close': se sto già procedendo alla chiusura
-                if(this.status === 'closing')
+                if(this._status === 'closing')
                     // Ignoro il pacchetto
                     return;
 
@@ -517,6 +529,10 @@ export default class Socket {
     private async checkHeartbeat(): Promise<boolean> {
         return new Promise<boolean>(
             (resolve, reject) => {
+                // Se il socket non è connesso, evito di far richiesta di ping
+                if(this._status !== 'open')
+                    return;
+
                 // Genero un uuid 
                 const uuid: string = crypto.randomUUID();
 
@@ -549,7 +565,7 @@ export default class Socket {
                     setTimeout(
                         () => {
                             // Se il socket non è connesso, evito di far richiesta di ping
-                            if(this.status !== 'open')
+                            if(this._status !== 'open')
                                 return;
 
                             // Altrimenti procedo con il ping

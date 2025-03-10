@@ -1,4 +1,4 @@
-import WebSocket from 'ws';
+import WebSocket, { Event, MessageEvent, CloseEvent } from "ws";
 
 export default class Client {
     private heartbeatInterval: number = (5 * 1000) + 500;  // L'intervallo nel quale il server manda un ping + l'intervallo di trasporto dal client al server
@@ -15,12 +15,12 @@ export default class Client {
     private pendingRequests: { [id: number]: (data: Buffer | Error) => void } = {};
 
     private handlers: {
-        open?: Array<(event: WebSocket.Event) => void>,
-        error?: Array<(event: WebSocket.ErrorEvent) => void>,
-        close?: Array<(event: WebSocket.CloseEvent) => void>,
+        open?: Array<(event: Event) => void>,
+        error?: Array<(event: Event) => void>,
+        close?: Array<(event: CloseEvent) => void>,
         '*'?: Array<(type: string, data: any) => void>
     } & {
-        [eventName: string]: Array<(data: any, callback: (result: any) => Promise<void> | void) => any>
+        [eventName: string]: Array<(data: any) => any>
     } = {};
 
 
@@ -47,8 +47,11 @@ export default class Client {
                 // Se è presente una vecchia istanza
                 if(this.socket != undefined) {
                     // Rimuovo tutti i listener
-                    this.socket.removeAllListeners();
-                    this.socket.off('ping', this.checkHeartbeat);
+                    this.socket.onopen = () => {};
+                    this.socket.onerror = () => {};
+                    this.socket.onmessage = () => {};
+                    // this.socket.onping = () => {};
+                    this.socket.onclose = () => {};
 
                     // Reimposto il flag per l'handshake
                     this.handshakeStatus = 'waiting';
@@ -74,49 +77,54 @@ export default class Client {
                 this.socket = new WebSocket(this.url);
 
 
-                // Aggiungo i listener per l'heartbeat
-                this.socket.addEventListener('open', this.checkHeartbeat);
-                this.socket.addEventListener('message', this.checkHeartbeat);
-                this.socket.on('ping', 
-                    (payload) => {
-                        // Rispondo con un pong
-                        this.socket?.pong(payload);
+                // Aggiungo i listener
+                this.socket.onopen = (event: Event) => {
+                    // Sollevo l'evento
+                    this.raise('open', event);
 
-                        // Riavvio il timeout per l'heartbeat
-                        this.checkHeartbeat();
-                    }
-                );
-                this.socket.addEventListener('close',
-                    () => {
-                        // Se è presente un timeout per l'heartbeat
-                        if(this.heartbeatTimeout != undefined)
-                            clearTimeout(this.heartbeatTimeout);
-                    }
-                )
+                    // Avvio o riavvio il timer per l'heartbeat
+                    this.checkHeartbeat();
+                }
 
+                this.socket.onerror = (event: Event) => {
+                    // Sollevo l'evento
+                    this.raise('error', event);
+                }
 
-                // Aggiungo i listener per la riconnessione, se necessari
-                if(this.reconnectTimeout != undefined)
-                    this.socket.addEventListener('close',
-                        () => {
-                            setTimeout(() => this.connect(), this.reconnectTimeout!);
-                        }
-                    )
+                this.socket.onmessage = (event: MessageEvent) => {
+                    // Gestisco l'evento e lo decodifico
+                    this.handle(event);
+
+                    // Avvio o riavvio il timer per l'heartbeat
+                    this.checkHeartbeat();
+                }
+
+                /*
+                this.socket.onping = () => {
+                    // Avvio o riavvio il timer per l'heartbeat
+                    this.checkHeartbeat();
+                }
+                */
+
+                this.socket.onclose = (event: CloseEvent) => {
+                    // Se è presente un timeout per l'heartbeat
+                    if(this.heartbeatTimeout != undefined)
+                        // Lo rimuovo
+                        clearTimeout(this.heartbeatTimeout);
+
+                    // Se è presente un timeout di riconnessione
+                    if(this.reconnectTimeout != undefined)
+                        // Imposto il timeout per la riconnessione
+                        setTimeout(() => this.connect(), this.reconnectTimeout!);
+
+                    // Sollevo l'evento
+                    this.raise('close', event);
+                }
 
                 
-                // Aggiungo i listener per gestire le richieste e le risposte
-                this.socket.addEventListener('message', (event) => this.handle(event));
-
-
-                // Aggiungo i listener alla nuova istanza per gli handler associati esternamente
-                this.socket.addEventListener('open', (event) => this.raise('open', event));
-                this.socket.addEventListener('error', (event) => this.raise('error', event));
-                this.socket.addEventListener('close', (event) => this.raise('close', event));
-        
-
                 // Dichiaro le funzioni per la promise
                 const connected = () => { resolve(); cleanup(); } // Termino la promise alla connessione effettuata e avvio l'heartbeat
-                const error = (err: WebSocket.ErrorEvent) => { allowReject ? reject(err) : resolve(); cleanup(); } // Sollevo un'errore nella promise
+                const error = (err: Event) => { allowReject ? reject(err) : resolve(); cleanup(); } // Sollevo un'errore nella promise
  
                 // Aggiungo i listener per la promise
                 this.socket.addEventListener('open', connected, { once: true })
@@ -149,7 +157,7 @@ export default class Client {
 
                 // Dichiaro le funzioni per la promise
                 const closed = () => { resolve(); cleanup(); } // Termino la promise alla disconnessione effettuata
-                const error = (err: WebSocket.ErrorEvent) => { reject(err); cleanup(); } // Sollevo un'errore nella promise
+                const error = (err: Event) => { reject(err); cleanup(); } // Sollevo un'errore nella promise
 
                 // Aggiungo i listener per la promise
                 this.socket.addEventListener('close', closed, { once: true })
@@ -165,6 +173,7 @@ export default class Client {
        
 
     }
+
 
     /**
      * Ottiene lo stato attuale del websocket
@@ -186,7 +195,7 @@ export default class Client {
         }
     }
 
-    
+
     /**
      * Funzione di supporto interna
      * Richiamata alla connessione o all'arrivo di ping o messaggi.
@@ -222,59 +231,52 @@ export default class Client {
         // Mi assicuro che il websocket sia connesso
         if(this.socket == undefined || this.status !== 'open')
             throw new Error('The websocket is not connected');
-
+    
         // Mi assicuro che non sia un evento gestito dalla classe
-        if(['handshake', 'open', 'error', 'close', '*'].includes(eventName))
+        if([ 'handshake', 'open', 'error', 'close', '*' ].includes(eventName))
             throw new Error('Cannot emit a class internal event as handshake, open, error, close or "*"');
-
-        
+    
         // Se è specificato un callback, ottengo un id univoco e incremento requestId
         const id = (callback == undefined) ? 0 : this.requestId;
-
+    
         // Estrapolo il nome dell'evento e lo valido
-        const eventNameBytes = Buffer.from(eventName, 'utf-8');
-
+        const eventNameBytes = new TextEncoder().encode(eventName);
+    
         if(eventNameBytes.length > 255)
             throw new Error('Event name too long (max 255 bytes)');
-        
+    
         // Se è presente un callback
         if(callback != undefined) {
             // Incremento il requestId fino a 127, evitando lo zero
             this.requestId = (this.requestId + 1) % 128 || 1;
-
+    
             // Imposto il timeout per definire la richiesta senza risposta
-            const timeout = setTimeout(
-                () => {
-                    // Elimino la richiesta in sospeso
-                    delete this.pendingRequests[id];
-
-                    // Richiamo il callback con un'errore
-                    callback(new Error('Timeout'));
-                },
-            requestTimeout);
-
+            const timeout = setTimeout(() => {
+                delete this.pendingRequests[id];
+                callback(new Error('Timeout'));
+            }, requestTimeout);
+    
             // Inserisco la richiesta in sospeso con la funzione di callback
-            this.pendingRequests[id] = (response: Buffer | Error) => {
-                // Se il callback è stato richiamato per una risposta
+            this.pendingRequests[id] = (response: Uint8Array | Error) => {
                 if(!(response instanceof Error))
-                    // Fermo il timeout
                     clearTimeout(timeout);
-
-                // Richiamo il callback
+    
                 callback(response);
-            }
+            };
         }
-
-
-        const frame = Buffer.concat([
-            Buffer.from([
-                id | 0x80,               // Bit di richiesta (1) + Id univoco della richiesta; 0 se non è presente una funzione di callback
-                eventNameBytes.length    // La lunghezza del nome dell'evento (max 1 byte)
-            ]),
-            eventNameBytes,              // Il nome dell'evento
-            this.encode(payload)         // Il payload della richiesta
-        ]);
-
+    
+        // Encode il payload
+        const payloadBytes = this.encode(payload);
+    
+        // Costruisco il frame
+        const frame = new Uint8Array(2 + eventNameBytes.length + payloadBytes.length);
+        frame[0] = id | 0x80; // Bit di richiesta (1) + Id univoco della richiesta; 0 se non è presente una funzione di callback
+        frame[1] = eventNameBytes.length; // La lunghezza del nome dell'evento (max 1 byte)
+    
+        // Copio i dati nel frame
+        frame.set(eventNameBytes, 2);
+        frame.set(payloadBytes, 2 + eventNameBytes.length);
+    
         // Invio il frame
         this.socket.send(frame);
     }
@@ -283,141 +285,136 @@ export default class Client {
      * Funzione di supporto interna
      * Decodifica i dati in arrivo e gestire richieste e risposte asincrone
      */
-    private handle({ data: rawData }: WebSocket.MessageEvent): void {
-        // Inizializzo la variabile che conterrà il buffer
-        let data: Buffer = Buffer.alloc(0);
-        
+    private async handle({ data: rawData }: MessageEvent): Promise<void> {
+        // Dichiaro la variabile che conterrà il payload del messaggio
+        let data: Uint8Array = new Uint8Array();
+
         // Qualsiasi tipo di data che ricevo, lo trasformo in buffer
-        if(rawData instanceof Buffer)
-            data = rawData;
-        
         if(typeof rawData === 'string')
-            data = Buffer.from(rawData, 'utf-8');
-    
-        if(rawData instanceof ArrayBuffer)
-            data = Buffer.from(rawData);
-    
-        if(Array.isArray(rawData))
-            data = Buffer.concat(rawData);
+            data = new TextEncoder().encode(rawData);
+        else if(rawData instanceof Buffer)
+            data = new Uint8Array(rawData.buffer, rawData.byteOffset, rawData.byteLength);
+        else if(rawData instanceof ArrayBuffer)
+            data = new Uint8Array(rawData);
+        else if(rawData instanceof Blob)
+            data = new Uint8Array(await rawData.arrayBuffer());
+        else if(Array.isArray(rawData)) {
+            // Concatenazione di più Buffer in un unico Uint8Array
+            const totalLength = rawData.reduce((sum, chunk) => sum + chunk.length, 0);
+            data = new Uint8Array(totalLength);
+        
+            let offset = 0;
+            for(const chunk of rawData) {
+                data.set(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength), offset);
+                offset += chunk.length;
+            }
+        } else
+            throw new Error('Unsupported data type');
 
-
+        
         // Se non ho ancora ricevuto le informazioni sull'handshake
         if(this.handshakeStatus === 'waiting') {
             // Ottengo la frequenza con il quale il server invia i ping
             const { pingInterval } = this.decode(data) as { pingInterval: number };
             this.heartbeatInterval = pingInterval + 500; // Aggiungo 500ms per la latenza
-
+    
             // Invio le informazioni di autenticazione, se presenti
-            const handshakeFrame = this.encode(this.handshakeData === undefined ? null : this.handshakeData);
-            this.socket?.send(handshakeFrame);
-
+            const handshakeFrame = this.encode(this.handshakeData ?? null);
+            this.socket!.send(handshakeFrame);
+    
             // Aggiorno il flag
             this.handshakeStatus = 'sent-info';
-
-            // Esco dalla funzione
             return;
         }
-
+    
         // Se ho già ricevuto il primo frame di handshake
-        else if(this.handshakeStatus === 'sent-info') {
-            // Dichiaro l'handshake come concluso
+        if(this.handshakeStatus === 'sent-info') {
             this.handshakeStatus = 'completed';
-
-            // Esco dalla funzione
             return;
         }
-
-        
+    
         // Estrapolo il primo byte
-        const firstByte = data.readUInt8(0);
-
+        const firstByte = data[0];
+    
         // Estrapolo l'id del messaggio
         const id = firstByte & 0x7F;
-
+    
         // Controllo se è una richiesta o una risposta
         const isRequest = (firstByte & 0x80) !== 0;
-
-        // Se è una richiesta
+    
         if(isRequest) {
             // Estraggo la lunghezza del nome dell'evento (secondo byte)
-            const eventNameLength = data.readUInt8(1);
-
+            const eventNameLength = data[1];
+    
             // Estraggo il nome dell'evento
-            const eventName = data.slice(2, 2 + eventNameLength).toString('utf-8');
-
+            const eventName = new TextDecoder().decode(data.slice(2, 2 + eventNameLength));
+    
             // Mi assicuro che non sia un evento gestito dalla classe
-            if(['handshake', 'open', 'error', 'close', '*'].includes(eventName)) {
-                // TODO: Sollevo un'errore
-
-                // Esco dalla funzione
+            if([ 'handshake', 'open', 'error', 'close', '*' ].includes(eventName)) {
+                // TODO: Sollevo un errore
                 return;
             }
-
+    
             // Estraggo il payload
             const payload = this.decode(data.slice(2 + eventNameLength));
-
-
+    
             // Ottengo gli handler collegati a quell'evento
             const specificHandlers = this.handlers[eventName] ?? [];
-
+    
             // Dichiaro il flag e il callback per gestire la risposta, se richiesta
-            let answered: boolean = false;
-
+            let answered = false;
+    
             const callback = (result: any) => {
-                // Verifico che la richiesta necessiti una risposta e che non sia già stata data
-                if(id === 0 && answered)
-                    return;
-
-                // Verifico che sia presente un risultato
-                if(result === undefined)
-                    return;
-
-
+                if(id === 0 && answered) return;
+                if(result === undefined) return;
+    
                 // Invio il frame di risposta
-                const frame = Buffer.concat([ Buffer.from([ id & 0x7F ]), this.encode(result) ]);
-                this.socket?.send(frame);
-
-                // Aggiorno il flag
+                const responseFrame = new Uint8Array([ id & 0x7F, ...this.encode(result) ]);
+                this.socket?.send(responseFrame);
+    
                 answered = true;
-            }
-
-            for(const handler of specificHandlers)
+            };
+    
+            for(const handler of specificHandlers) {
                 // Richiamo l'handler
-                handler.call(undefined, payload, callback);
+                const result = handler.call(undefined, payload);
 
+                // Se è presente un risultato e la richiesta ha un id
+                if(!answered && result !== undefined && id !== 0) {
+                    // Aggiorno il flag
+                    answered = true;
 
+                    // Invio il frame di risposta
+                    const frame = Buffer.concat([ Buffer.from([ id & 0x7F ]), this.encode(result) ]);
+                    this.socket!.send(frame);
+                }
+            }
+    
             // Ottengo gli handler generici
             const genericHandlers = this.handlers['*'] ?? [];
-
-            // Per ogni handler generico
+    
             for(const handler of genericHandlers)
-                // Richiamo l'handler
                 handler.call(undefined, eventName, payload);
-
-            
+    
             // Verifico se era necessaria una risposta ma non ho trovato nessun handler
             if(!answered && id !== 0) {
-                // TODO: Sollevo un'errore
+                // TODO: Sollevo un errore
             }
-
-            // Esco dalla funzione
+    
             return;
         }
-
+    
         // Altrimenti è una risposta
-        // Cerco la funzione da richiamare tra le richieste in attesa
         const resolve = this.pendingRequests[id];
-
+    
         if(resolve == undefined) {
-            // TODO: Sollevo un'errore
-
-            // Esco dalla funzione
+            // TODO: Sollevo un errore
             return;
         }
-
+    
         // Estrapolo il payload
         const payload = this.decode(data.slice(1));
-
+    
         // Richiamo la funzione
         resolve(payload);
     }
@@ -429,8 +426,8 @@ export default class Client {
      * @param data I dati da codificare in un buffer
      * @returns Il buffer rappresentante i dati in JSON
      */
-    private encode(data: any): Buffer {
-        return Buffer.from(JSON.stringify(data), 'utf-8');
+    private encode(data: any): Uint8Array {
+        return new TextEncoder().encode(JSON.stringify(data));
     }
 
     /**
@@ -439,8 +436,9 @@ export default class Client {
      * @param data Il Buffer da decodificare 
      * @returns Il dato originale, tratto dal contenuto in JSON del Buffer
      */
-    private decode(data: Buffer): any {
-        return JSON.parse(data.toString('utf-8'));
+    private decode(data: Uint8Array): any {
+        const str = new TextDecoder().decode(data);
+        return JSON.parse(str);
     }
 
 
@@ -449,12 +447,12 @@ export default class Client {
      * @param type Il tipo di evento
      * @param handler La funzione da richiamare all'emmissione dell'evento
      */
-    public on(type: 'open', handler: (event: WebSocket.Event) => void): void
-    public on(type: 'error', handler: (event: WebSocket.ErrorEvent) => void): void
-    public on(type: 'close', handler: (event: WebSocket.CloseEvent) => void): void
+    public on(type: 'open', handler: (event: Event) => void): void
+    public on(type: 'error', handler: (event: Event) => void): void
+    public on(type: 'close', handler: (event: CloseEvent) => void): void
     public on(type: '*', handler: (type: string, data: any) => void): void
-    public on(type: string, handler: (data: any, callback: (result: any) => Promise<void> | void) => any): void
-    public on(type: string, handler: (((event: WebSocket.Event) => void) | ((event: WebSocket.ErrorEvent) => void)) | ((event: WebSocket.CloseEvent) => void) | ((type: string, data: any) => void) | ((data: any, callback: (result: any) => Promise<void> | void) => any)): void {
+    public on(type: string, handler: (data: any) => any): void
+    public on(type: string, handler: (((event: Event) => void) | ((event: CloseEvent) => void)) | ((type: string, data: any) => void) | ((data: any) => any)): void {
         // Mi assicuro che l'array sia inizializzato
         if(this.handlers[type] == undefined)
             this.handlers[type] = [];
@@ -468,12 +466,12 @@ export default class Client {
      * @param type Il tipo di evento
      * @param handler La funzione da rimuovere o, se non specificata, rimuove tutti gli handler
      */
-    public off(type: 'open', handler?: (event: WebSocket.Event) => void): void
-    public off(type: 'error', handler?: (event: WebSocket.ErrorEvent) => void): void
-    public off(type: 'close', handler?: (event: WebSocket.CloseEvent) => void): void
+    public off(type: 'open', handler?: (event: Event) => void): void
+    public off(type: 'error', handler?: (event: Event) => void): void
+    public off(type: 'close', handler?: (event: CloseEvent) => void): void
     public off(type: '*', handler: (type: string, data: any) => void): void
-    public off(type: string, handler?: (data: any, callback: (result: any) => Promise<void> | void) => any): void
-    public off(type: string, handler?: (((event: WebSocket.Event) => void) | ((event: WebSocket.ErrorEvent) => void)) | ((event: WebSocket.CloseEvent) => void) | ((type: string, data: any) => void) | ((data: any, callback: (result: any) => Promise<void> | void) => any)): void {
+    public off(type: string, handler?: (data: any) => any): void
+    public off(type: string, handler?: (((event: Event) => void) | ((event: CloseEvent) => void)) | ((type: string, data: any) => void) | ((data: any) => any)): void {
         // Se non è presente un handler da eliminare
         if(handler == undefined) {
             // Rimuovo tutti gli handler del tipo specificato
@@ -503,9 +501,9 @@ export default class Client {
      * @param type Il tipo di evento
      * @param data Il parametro da passare agli handler
      */
-    private raise(type: 'open', data: WebSocket.Event): void;
-    private raise(type: 'error', data: WebSocket.ErrorEvent): void;
-    private raise(type: 'close', data: WebSocket.CloseEvent): void;
+    private raise(type: 'open', data: Event): void;
+    private raise(type: 'error', data: Event): void;
+    private raise(type: 'close', data: CloseEvent): void;
     private raise(type: 'open' | 'error' | 'close', data?: any): void {
         // Estrapolo gli handlers del tipo specificato
         const handlers = (this.handlers[type] ?? []);
