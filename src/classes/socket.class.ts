@@ -26,16 +26,9 @@ export default class Socket {
 
     constructor(private socket: internal.Duplex) {
         // Aggiungo tutti gli eventi al socket
-        this.socket.on('data',
-            (data) => {
-                this.handle(data);
-            }
-        );
+        this.socket.on('data', (data) => this.handle(data));
         this.socket.on('error', (err) => this.raise('error', err));
-        this.socket.on('close', () => {});
-
-        // Avvio le richieste per il ping
-        this.checkHeartbeat();
+        // this.socket.on('close', () => this.raise('close'));
 
         // Invio l'handshake
         const handshakeFrame = this.encode({ pingInterval: this.pingInterval });
@@ -82,14 +75,16 @@ export default class Socket {
         
                 // Se non è specificato un timeout 
                 if(timeout === null) {
-                    // Aggiorno lo stato
-                    this._status = 'closed';
-                    
                     // Chiudo la connessione
                     this.socket.end();
 
-                    // Sollevo l'evento di chiusura
-                    this.raise('close', { code, reason });
+                    if(this.status !== 'closed') {
+                        // Sollevo l'evento di chiusura
+                        this.raise('close', { code, reason });
+
+                        // Aggiorno lo stato
+                        this._status = 'closed';
+                    }
 
                     // Termino la promise
                     resolve();
@@ -158,10 +153,10 @@ export default class Socket {
      * @param type Il tipo di pacchetto da inviare; Determina l'opcode
      * @param data Il payload
      */
-    private send(type: 'text', data: string): void;
-    private send(type: 'binary', data: Buffer): void;
-    private send(type: 'ping' | 'pong', data: Buffer): void;
-    private send(type: 'text' | 'binary' | 'ping' | 'pong', data?: string | Buffer): void {
+    private async send(type: 'text', data: string): Promise<void>;
+    private async send(type: 'binary', data: Uint8Array): Promise<void>;
+    private async send(type: 'ping' | 'pong', data: Uint8Array): Promise<void>;
+    private async send(type: 'text' | 'binary' | 'ping' | 'pong', data?: string | Uint8Array): Promise<void> {
         // Dichiaro le variabili di supporto per il payload e l'opcode per il tipo di messaggio
         let payload: Buffer;
         let opcode: number;
@@ -216,7 +211,18 @@ export default class Socket {
         ]);
 
         // Scrivo il frame sul socket
-        this.socket.write(frame);
+        return new Promise<void>(
+            (resolve, reject) => {
+                this.socket.write(frame, undefined,
+                    (err) => {
+                        if(err != undefined)
+                            return reject(err);
+
+                        resolve();
+                    }
+                );
+            }
+        );
     }
 
     /**
@@ -226,80 +232,86 @@ export default class Socket {
      * @param callback La funzione di callback; se presente, richiede una risposta al server e richiama il callback con la risposta come parametro
      * @param requestTimeout Opzionale, il tempo in ms dopo il quale considerare la richiesta in timeout
      */
-    public emit(eventName: string, payload: any, callback?: (response: any) => void, requestTimeout: number = 50 * 1000): void {
+    public async emit(eventName: string, payload: any, callback?: (response: any) => void, requestTimeout: number = 5 * 1000): Promise<void> {
         // Mi assicuro che il websocket sia connesso
-        if(this.socket == undefined || this._status !== 'open')
+        if(this.socket == undefined || this.status !== 'open')
             throw new Error('The websocket is not connected');
-
+    
         // Mi assicuro che non sia un evento gestito dalla classe
-        if(['handshake', 'open', 'error', 'close'].includes(eventName))
-            throw new Error('Cannot emit a class internal event as handskake, open, error or close');
-        
-        
-        // Ottengo un id univoco
-        const id = (callback == undefined) ? 0 : this.requestId;
-
+        if(['handshake', 'open', 'error', 'close', '*'].includes(eventName))
+            throw new Error('Cannot emit a class internal event as handshake, open, error, close or "*"');
+    
         // Estrapolo il nome dell'evento e lo valido
-        const eventNameBytes = Buffer.from(eventName, 'utf-8');
-
+        const eventNameBytes = new TextEncoder().encode(eventName);
+    
         if(eventNameBytes.length > 255)
             throw new Error('Event name too long (max 255 bytes)');
-        
+    
+
+        // Ottengo un id univoco
+        const id = this.requestId;
+    
         // Se è presente un callback
         if(callback != undefined) {
-            // Incremento il requestId fino a 127
-            this.requestId = (this.requestId + 1) % 128 || 1;
-
-            // Imposto il timeout per definire la richiesta senza risposta
+            // Incremento il requestId fino a 255
+            this.requestId = (this.requestId + 1) % 256;
+    
+            // Imposto il timeout per sollevare un'errore nel caso non ci fosse una risposta
             const timeout = setTimeout(
                 () => {
-                    // Elimino la richiesta in sospeso
                     delete this.pendingRequests[id];
-
-                    // Richiamo il callback con un'errore
                     callback(new Error('Timeout'));
                 },
             requestTimeout);
-
+    
             // Inserisco la richiesta in sospeso con la funzione di callback
-            this.pendingRequests[id] = (response: Buffer | Error) => {
-                // Se il callback è stato richiamato per una risposta
+            this.pendingRequests[id] = (response: Uint8Array | Error) => {
+                // Se la risposta è un'errore, rimuovo il timeout
                 if(!(response instanceof Error))
-                    // Fermo il timeout
                     clearTimeout(timeout);
-
-                // Richiamo il callback
+    
+                // Richiamo il callback con la risposta
                 callback(response);
-            }
+            };
         }
-
-
+    
+        // Encode il payload
+        const payloadBytes = this.encode(payload);
+    
+        
         // Costruisco il frame
-        const frame = Buffer.concat([
-            Buffer.from([
-                id | 0x80,               // Bit di richiesta (1) + Id univoco della richiesta; 0 se non è presente una funzione di callback
-                eventNameBytes.length    // La lunghezza del nome dell'evento (max 1 byte)
-            ]),
-            eventNameBytes,              // Il nome dell'evento
-            this.encode(payload)         // Il payload della richiesta
-        ]);
+        const frame = new Uint8Array(2 + ((callback == undefined) ? 0 : 1) + eventNameBytes.length + payloadBytes.length);
 
+        // Indico che si tratta di una richiesta con (3) o senza (2) callback
+        frame[0] = (callback == undefined) ? 2 : 3;
+        
+        // Id univoco della richiesta; presente solo se è una funzione con callback
+        if(callback != undefined)
+            frame[1] = id;
+        
+        // La lunghezza del nome dell'evento (max 1 byte)
+        frame[1 + ((callback != undefined) ? 1 : 0)] = eventNameBytes.length;
+    
+        // Copio i dati nel frame
+        frame.set(eventNameBytes, 2 + ((callback != undefined) ? 1 : 0));
+        frame.set(payloadBytes, 2 + ((callback != undefined) ? 1 : 0) + eventNameBytes.length);
+    
         // Invio il frame
-        this.send('binary', frame);
+        return this.send('binary', frame);
     }
 
     /**
      * Funzione di supporto interna
      * Decodifica i dati in arrivo e gestire richieste e risposte asincrone
      */
-    private handle(data: Buffer): void {
+    private handle(payload: Buffer): void {
         // Il primo byte contiene il bit di FIN e l'opcode
-        const firstByte = data[0];
+        const firstByte = payload[0];
         const fin = (firstByte & 0x80) !== 0; // Ottengo il bit di FIN (1 se è un frame finale)
         const opcode = firstByte & 0x0F; // Estraggo l'opcode (gli ultimi 4 bit)
     
         // Il secondo byte contiene il bit di MASK e la lunghezza del payload
-        const secondByte = data[1];
+        const secondByte = payload[1];
         const masked = (secondByte & 0x80) !== 0; // Ottengo il bit di MASK (1 se il payload è mascherato)
         let payloadLength = secondByte & 0x7F; // Estraggo la lunghezza del payload (ultimi 7 bit)
     
@@ -307,46 +319,46 @@ export default class Socket {
     
         // Determino la lunghezza effettiva del payload
         if (payloadLength === 126) {
-            payloadLength = data.readUInt16BE(offset);
+            payloadLength = payload.readUInt16BE(offset);
             offset += 2;
         } else if (payloadLength === 127) {
-            payloadLength = Number(data.readBigUInt64BE(offset)); // Uso BigInt per evitare shifting
+            payloadLength = Number(payload.readBigUInt64BE(offset)); // Uso BigInt per evitare shifting
             offset += 8;
         }
     
         // Estraggo la maschera se presente
-        const maskKey = masked ? data.slice(offset, offset + 4) : Buffer.alloc(0);
+        const maskKey = masked ? payload.slice(offset, offset + 4) : Buffer.alloc(0);
         if(masked)
             offset += 4;
     
         // Estraggo il payload
-        let payload = data.slice(offset, offset + payloadLength);
+        let data = payload.slice(offset, offset + payloadLength);
     
         // Se la maschera è presente, la applico al payload
         if(masked) {
-            const unmaskedPayload = Buffer.alloc(payload.length);
+            const unmaskedPayload = Buffer.alloc(data.length);
 
-            for(let i=0; i<payload.length; i++)
-                unmaskedPayload[i] = payload[i] ^ maskKey[i % 4];
+            for(let i=0; i<data.length; i++)
+                unmaskedPayload[i] = data[i] ^ maskKey[i % 4];
 
-            payload = unmaskedPayload;
+            data = unmaskedPayload;
         }
     
         // Gestione dei frame in base all'opcode
         switch (opcode) {
             case 0x1: // Text
                 // Non sono previsti messaggi di tipo testuale: loggo un'errore
-                this.raise('error', new Error('Received non-standard text message: ' + payload.toString('utf-8')))
+                this.raise('error', new Error('Received non-standard text message: ' + data.toString('utf-8')))
                 break;
 
             case 0x2: { // Binary
                 // Se il socket non ha ancora completato l'handshake
                 if(this._status === 'handshake') {
                     // Ottengo i dati associati all'handshake
-                    const data = this.decode(payload);
+                    const payload = this.decode(data);
 
                     // Sollevo l'evento per l'handshake
-                    this.raise('handshake', data);
+                    this.raise('handshake', payload);
 
                     // Aggiorno lo stato
                     this._status = 'open';
@@ -354,124 +366,139 @@ export default class Socket {
                     // Invio un frame vuoto per confermare la fine dell'handshake
                     this.send('binary', Buffer.alloc(0));
 
+                    // Avvio l'heartbeat
+                    this.checkHeartbeat();
+
                     // Esco dalla funzione
                     return;
                 }
 
 
                 // Estrapolo il primo byte
-                const firstByte = payload.readUInt8(0);
+                const firstByte = data[0];
 
-                // Estrapolo l'id del messaggio
-                const id = firstByte & 0x7F;
+                // Estrapolo il tipo di messaggio
+                switch(firstByte) {
+                    case 0: { // Ping
+                        // Modifico il payload per trasformarlo in un "pong"
+                        data[0] = 1;
 
-                // Controllo se è una richiesta o una risposta
-                const isRequest = (firstByte & 0x80) !== 0;
+                        // Invio il payload
+                        this.send('binary', data);
 
-                // Se è una richiesta
-                if(isRequest) {
-                    // Estraggo la lunghezza del nome dell'evento (secondo byte)
-                    const eventNameLength = payload.readUInt8(1);
-
-                    // Estraggo il nome dell'evento
-                    const eventName = payload.slice(2, 2 + eventNameLength).toString('utf-8');
-
-                    // Mi assicuro che non sia un evento gestito dalla classe
-                    if(['handshake', 'open', 'error', 'close', '*'].includes(eventName)) {
-                        // Sollevo un'errore
-                        this.raise('error', new Error(`Received a request with eventName ${eventName}; This is non-standard: someone is trying to hack the protocol?`));
-
-                        // Esco dalla funzione
-                        return;
+                        break;
                     }
 
-                    // Estraggo il payload
-                    const body = this.decode(payload.slice(2 + eventNameLength));
+                    case 1: { // Pong
+                        // Estrapolo l'uuid corrispondente al ping
+                        const uuid = data.slice(1).toString('utf-8');
 
+                        // Cerco il callback per terminare la richiesta di ping con successo
+                        const resolve = this.pingRequests[uuid];
 
-                    // Ottengo gli handler collegati a quell'evento
-                    const specificHandlers = this.handlers[eventName] ?? [];
+                        // Se non ho trovato la richiesta corrispondente
+                        if(resolve == undefined) {
+                            // Sollevo un'errore
+                            this.raise('error', new Error('Received a pong, but it doesn\'t match any ping'));
 
-                    // Per ogni handler
-                    let answered: boolean = false;
-
-                    for(const handler of specificHandlers) {
-                        // Richiamo l'handler
-                        const result = handler.call(undefined, body);
-
-                        // Se è presente un risultato e la richiesta ha un id
-                        if(!answered && result !== undefined && id !== 0) {
-                            // Aggiorno il flag
-                            answered = true;
-
-                            // Invio il frame di risposta
-                            const frame = Buffer.concat([ Buffer.from([ id & 0x7F ]), this.encode(result) ]);
-                            this.send('binary', frame);
+                            // Esco dalla funzione
+                            return;
                         }
+
+                        // Richiamo la funzione di risoluzione del ping
+                        resolve();
+                        break;
                     }
 
+                    case 2: // Richiesta senza necessità di risposta
+                    case 3: { // Richiesta con necessità di risposta
+                        // Estrapolo l'id del messaggio
+                        const id = (firstByte === 2) ? Number.NaN : data[1];
+                    
 
-                    // Ottengo gli handler generici
-                    const genericHandlers = this.handlers['*'] ?? [];
+                        // Estraggo la lunghezza del nome dell'evento
+                        const offset = (firstByte === 2) ? 0 : 1;
+                        const eventNameLength = data[1 + offset];
+                
+                        // Estraggo il nome dell'evento
+                        const eventName = new TextDecoder().decode(data.slice(2 + offset, 2 + offset + eventNameLength));
+                
+                        
+                        // Mi assicuro che non sia un evento gestito dalla classe
+                        if(['handshake', 'open', 'error', 'close', '*'].includes(eventName)) {
+                            // TODO: Sollevo un errore
+                            return;
+                        }
+                    
+                        // Estraggo il payload
+                        const payload = this.decode(data.slice(2 + offset + eventNameLength));
+                
+                        // Ottengo gli handler collegati a quell'evento
+                        const specificHandlers = this.handlers[eventName] ?? [];
+                
+                        // Dichiaro il flag e il callback per gestire la risposta, se richiesta
+                        let answered = false;
+                
+                        for(const handler of specificHandlers) {
+                            // Richiamo l'handler
+                            const result = handler.call(undefined, payload);
 
-                    // Per ogni handler generico
-                    for(const handler of genericHandlers)
-                        // Richiamo l'handler
-                        handler.call(undefined, eventName, body);
+                            // Se è presente un risultato e la richiesta ha un id
+                            if(!answered && result !== undefined && id !== 0) {
+                                // Aggiorno il flag
+                                answered = true;
 
+                                // Invio il frame di risposta
+                                const frame = Buffer.concat([ Buffer.from([ 4, id ]), this.encode(result) ]);
+                                this.send('binary', frame);
+                            }
+                        }
+                
+                        // Ottengo gli handler generici
+                        const genericHandlers = this.handlers['*'] ?? [];
+                
+                        for(const handler of genericHandlers)
+                            handler.call(undefined, eventName, payload);
+                
+                        // Verifico se era necessaria una risposta ma non ho trovato nessun handler
+                        if(!answered && firstByte === 3) {
+                            // TODO: Sollevo un errore
+                        }
+                
+                        break;
+                    }
 
-                    // Verifico se era necessaria una risposta ma non ho trovato nessun handler
-                    if(!answered && id !== 0)
-                        // Sollevo un'errore
-                        this.raise('error', new Error(`Received a request with callback for the event ${eventName} but no handler return a result`));
+                    case 4: { // Risposta ad un evento sollevato precedentemente
+                        // Estrapolo l'id della richiesta
+                        const id = data[1];
 
-                    // Esco dalla funzione
-                    return;
+                        // Estrapolo la funzione di risoluzione della richiesta in sospeso
+                        const resolve = this.pendingRequests[id];
+                                    
+                        if(resolve == undefined) {
+                            // TODO: Sollevo un errore
+                            return;
+                        }
+
+                        // Estrapolo il payload
+                        const payload = this.decode(data.slice(2));
+
+                        // Richiamo la funzione
+                        resolve(payload);
+                        break;
+                    }
                 }
 
-                // Altrimenti è una risposta
-                // Cerco la funzione da richiamare tra le richieste in attesa
-                const resolve = this.pendingRequests[id];
-
-                if(resolve == undefined) {
-                    // Sollevo un'errore
-                    this.raise('error', new Error(`Received a response for the id ${id} but no pending request was found`));
-
-                    // Esco dalla funzione
-                    return;
-                }
-
-                // Estrapolo il payload
-                const body = this.decode(payload.slice(1));
-
-                // Richiamo la funzione
-                resolve.call(undefined, body);
                 break;
             }
 
             case 0x9: 
                 // La richiesta è di tipo 'Ping', rispondo con un 'Pong' con lo stesso payload
-                this.send('pong', payload);
+                this.send('pong', data);
                 break;
     
             case 0xA:
-                // Estrapolo l'uuid corrispondente al ping
-                const uuid = payload.toString('utf-8');
-
-                // Cerco il callback per terminare la richiesta di ping con successo
-                const resolve = this.pingRequests[uuid];
-
-                // Se non ho trovato la richiesta corrispondente
-                if(resolve == undefined) {
-                    // Sollevo un'errore
-                    this.raise('error', new Error('Received a pong, but it doesn\'t match any ping'));
-
-                    // Esco dalla funzione
-                    return;
-                }
-
-                // Richiamo la funzione di risoluzione del ping
-                resolve();
+                
                 break;
     
             case 0x8:
@@ -485,9 +512,9 @@ export default class Socket {
                 let closeReason = '';
 
                 // Se sono presenti, valorizzo closeCode e closeReason
-                if(payload.length >= 2) {
-                    closeCode = payload.readUInt16BE(0);
-                    closeReason = payload.slice(2).toString('utf-8');
+                if(data.length >= 2) {
+                    closeCode = data.readUInt16BE(0);
+                    closeReason = data.slice(2).toString('utf-8');
                 }
 
                 // Invio un pacchetto di chiusura con le stesse informazioni e termino la connessione TCP
@@ -523,7 +550,7 @@ export default class Socket {
 
     /**
      * Funzione di supporto interna
-     * Richiamata alla connessione o all'arrivo di ping o messaggi.
+     * Richiamata al termine dell'handshake o all'arrivo di ping o messaggi.
      * Verifica che i ping del server arrivino e che, quindi, il websocket sia ancora connesso.
      */
     private async checkHeartbeat(): Promise<boolean> {
@@ -543,7 +570,8 @@ export default class Socket {
                         delete this.pingRequests[uuid];
 
                         // Chiudo il socket senza attendere un pacchetto di chiusura
-                        this.disconnect(1000, '', null);
+                        if(!['closing', 'closed'].includes(this.status))
+                            this.disconnect(1000, '', null);
 
                         // Sollevo un'errore all'interno della promise
                         resolve(false);
@@ -575,7 +603,7 @@ export default class Socket {
                 }
 
                 // Invio la richiesta di ping
-                this.send('ping', Buffer.from(uuid));
+                this.send('binary', Buffer.concat([Buffer.from([0]), Buffer.from(uuid)]));
             }
         );
     }

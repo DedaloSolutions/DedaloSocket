@@ -10,6 +10,7 @@ export default class Client {
 
     private handshakeData?: any;
     private handshakeStatus: 'waiting' | 'sent-info' | 'completed' = 'waiting';
+    private requestedDisconnected: boolean = false;
 
     private requestId: number = 1;
     private pendingRequests: { [id: number]: (data: Buffer | Error) => void } = {};
@@ -50,7 +51,6 @@ export default class Client {
                     this.socket.onopen = () => {};
                     this.socket.onerror = () => {};
                     this.socket.onmessage = () => {};
-                    // this.socket.onping = () => {};
                     this.socket.onclose = () => {};
 
                     // Reimposto il flag per l'handshake
@@ -81,9 +81,6 @@ export default class Client {
                 this.socket.onopen = (event: Event) => {
                     // Sollevo l'evento
                     this.raise('open', event);
-
-                    // Avvio o riavvio il timer per l'heartbeat
-                    this.checkHeartbeat();
                 }
 
                 this.socket.onerror = (event: Event) => {
@@ -99,24 +96,20 @@ export default class Client {
                     this.checkHeartbeat();
                 }
 
-                /*
-                this.socket.onping = () => {
-                    // Avvio o riavvio il timer per l'heartbeat
-                    this.checkHeartbeat();
-                }
-                */
-
                 this.socket.onclose = (event: CloseEvent) => {
                     // Se è presente un timeout per l'heartbeat
                     if(this.heartbeatTimeout != undefined)
                         // Lo rimuovo
                         clearTimeout(this.heartbeatTimeout);
 
-                    // Se è presente un timeout di riconnessione
-                    if(this.reconnectTimeout != undefined)
+                    // Se è presente un timeout di riconnessione e la disconnessione non è richiesta dal client
+                    if(this.reconnectTimeout != undefined && !this.requestedDisconnected)
                         // Imposto il timeout per la riconnessione
                         setTimeout(() => this.connect(), this.reconnectTimeout!);
 
+                    // Reimposto il flag
+                    this.requestedDisconnected = false;
+                    
                     // Sollevo l'evento
                     this.raise('close', event);
                 }
@@ -151,6 +144,9 @@ export default class Client {
                 if(this.socket == undefined || this.socket.readyState === WebSocket.CLOSING || this.socket.readyState === WebSocket.CLOSED)
                     return reject(new Error('The websocket isn\'t connected or is already trying to close the connection'));
 
+                // Imposto il flag all'interno della classe
+                this.requestedDisconnected = true;
+
                 // Effettuo la richiesta di disconnessione
                 this.socket.close(code, reason);
 
@@ -173,7 +169,6 @@ export default class Client {
        
 
     }
-
 
     /**
      * Ottiene lo stato attuale del websocket
@@ -227,17 +222,14 @@ export default class Client {
      * @param callback La funzione di callback; se presente, richiede una risposta al server e richiama il callback con la risposta come parametro
      * @param requestTimeout Opzionale, il tempo in ms dopo il quale considerare la richiesta in timeout
      */
-    public emit(eventName: string, payload: any, callback?: (response: any) => void, requestTimeout: number = 5 * 1000): void {
+    public async emit(eventName: string, payload: any, callback?: (response: any) => void, requestTimeout: number = 5 * 1000): Promise<void> {
         // Mi assicuro che il websocket sia connesso
         if(this.socket == undefined || this.status !== 'open')
             throw new Error('The websocket is not connected');
     
         // Mi assicuro che non sia un evento gestito dalla classe
-        if([ 'handshake', 'open', 'error', 'close', '*' ].includes(eventName))
+        if(['handshake', 'open', 'error', 'close', '*'].includes(eventName))
             throw new Error('Cannot emit a class internal event as handshake, open, error, close or "*"');
-    
-        // Se è specificato un callback, ottengo un id univoco e incremento requestId
-        const id = (callback == undefined) ? 0 : this.requestId;
     
         // Estrapolo il nome dell'evento e lo valido
         const eventNameBytes = new TextEncoder().encode(eventName);
@@ -245,22 +237,30 @@ export default class Client {
         if(eventNameBytes.length > 255)
             throw new Error('Event name too long (max 255 bytes)');
     
+
+        // Ottengo un id univoco
+        const id = this.requestId;
+    
         // Se è presente un callback
         if(callback != undefined) {
-            // Incremento il requestId fino a 127, evitando lo zero
-            this.requestId = (this.requestId + 1) % 128 || 1;
+            // Incremento il requestId fino a 255
+            this.requestId = (this.requestId + 1) % 256;
     
-            // Imposto il timeout per definire la richiesta senza risposta
-            const timeout = setTimeout(() => {
-                delete this.pendingRequests[id];
-                callback(new Error('Timeout'));
-            }, requestTimeout);
+            // Imposto il timeout per sollevare un'errore nel caso non ci fosse una risposta
+            const timeout = setTimeout(
+                () => {
+                    delete this.pendingRequests[id];
+                    callback(new Error('Timeout'));
+                },
+            requestTimeout);
     
             // Inserisco la richiesta in sospeso con la funzione di callback
             this.pendingRequests[id] = (response: Uint8Array | Error) => {
+                // Se la risposta è un'errore, rimuovo il timeout
                 if(!(response instanceof Error))
                     clearTimeout(timeout);
     
+                // Richiamo il callback con la risposta
                 callback(response);
             };
         }
@@ -268,17 +268,37 @@ export default class Client {
         // Encode il payload
         const payloadBytes = this.encode(payload);
     
+        
         // Costruisco il frame
-        const frame = new Uint8Array(2 + eventNameBytes.length + payloadBytes.length);
-        frame[0] = id | 0x80; // Bit di richiesta (1) + Id univoco della richiesta; 0 se non è presente una funzione di callback
-        frame[1] = eventNameBytes.length; // La lunghezza del nome dell'evento (max 1 byte)
+        const frame = new Uint8Array(2 + ((callback == undefined) ? 0 : 1) + eventNameBytes.length + payloadBytes.length);
+
+        // Indico che si tratta di una richiesta con (3) o senza (2) callback
+        frame[0] = (callback == undefined) ? 2 : 3;
+        
+        // Id univoco della richiesta; presente solo se è una funzione con callback
+        if(callback != undefined)
+            frame[1] = id;
+        
+        // La lunghezza del nome dell'evento (max 1 byte)
+        frame[1 + ((callback != undefined) ? 1 : 0)] = eventNameBytes.length;
     
         // Copio i dati nel frame
-        frame.set(eventNameBytes, 2);
-        frame.set(payloadBytes, 2 + eventNameBytes.length);
+        frame.set(eventNameBytes, 2 + ((callback != undefined) ? 1 : 0));
+        frame.set(payloadBytes, 2 + ((callback != undefined) ? 1 : 0) + eventNameBytes.length);
     
         // Invio il frame
-        this.socket.send(frame);
+        await new Promise<void>(
+            (resolve, reject) => {
+                this.socket!.send(frame,
+                    (err) => {
+                        if(err != undefined)
+                            return reject(err);
+
+                        resolve();
+                    }
+                );
+            }
+        )
     }
 
     /**
@@ -333,90 +353,108 @@ export default class Client {
             return;
         }
     
+
         // Estrapolo il primo byte
         const firstByte = data[0];
-    
-        // Estrapolo l'id del messaggio
-        const id = firstByte & 0x7F;
-    
-        // Controllo se è una richiesta o una risposta
-        const isRequest = (firstByte & 0x80) !== 0;
-    
-        if(isRequest) {
-            // Estraggo la lunghezza del nome dell'evento (secondo byte)
-            const eventNameLength = data[1];
-    
-            // Estraggo il nome dell'evento
-            const eventName = new TextDecoder().decode(data.slice(2, 2 + eventNameLength));
-    
-            // Mi assicuro che non sia un evento gestito dalla classe
-            if([ 'handshake', 'open', 'error', 'close', '*' ].includes(eventName)) {
-                // TODO: Sollevo un errore
-                return;
+
+        // Estrapolo il tipo di messaggio
+        switch(firstByte) {
+            case 0: { // Ping
+                // Richiamo la funzione per verificare la connessione
+                this.checkHeartbeat();
+
+                // Modifico il payload per trasformarlo in un "pong"
+                data[0] = 1;
+
+                // Invio il payload
+                this.socket!.send(data);
+
+                break;
             }
-    
-            // Estraggo il payload
-            const payload = this.decode(data.slice(2 + eventNameLength));
-    
-            // Ottengo gli handler collegati a quell'evento
-            const specificHandlers = this.handlers[eventName] ?? [];
-    
-            // Dichiaro il flag e il callback per gestire la risposta, se richiesta
-            let answered = false;
-    
-            const callback = (result: any) => {
-                if(id === 0 && answered) return;
-                if(result === undefined) return;
-    
-                // Invio il frame di risposta
-                const responseFrame = new Uint8Array([ id & 0x7F, ...this.encode(result) ]);
-                this.socket?.send(responseFrame);
-    
-                answered = true;
-            };
-    
-            for(const handler of specificHandlers) {
-                // Richiamo l'handler
-                const result = handler.call(undefined, payload);
 
-                // Se è presente un risultato e la richiesta ha un id
-                if(!answered && result !== undefined && id !== 0) {
-                    // Aggiorno il flag
-                    answered = true;
+            case 1: { // Pong
 
-                    // Invio il frame di risposta
-                    const frame = Buffer.concat([ Buffer.from([ id & 0x7F ]), this.encode(result) ]);
-                    this.socket!.send(frame);
+                break;
+            }
+
+            case 2: // Richiesta senza necessità di risposta
+            case 3: { // Richiesta con necessità di risposta
+                // Estrapolo l'id del messaggio
+                const id = (firstByte === 2) ? Number.NaN : data[1];
+            
+
+                // Estraggo la lunghezza del nome dell'evento
+                const offset = (firstByte === 2) ? 0 : 1;
+                const eventNameLength = data[1 + offset];
+        
+                // Estraggo il nome dell'evento
+                const eventName = new TextDecoder().decode(data.slice(2 + offset, 2 + offset + eventNameLength));
+        
+                
+                // Mi assicuro che non sia un evento gestito dalla classe
+                if(['handshake', 'open', 'error', 'close', '*'].includes(eventName)) {
+                    // TODO: Sollevo un errore
+                    return;
                 }
+            
+                // Estraggo il payload
+                const payload = this.decode(data.slice(2 + offset + eventNameLength));
+        
+                // Ottengo gli handler collegati a quell'evento
+                const specificHandlers = this.handlers[eventName] ?? [];
+        
+                // Dichiaro il flag e il callback per gestire la risposta, se richiesta
+                let answered = false;
+        
+                for(const handler of specificHandlers) {
+                    // Richiamo l'handler
+                    const result = handler.call(undefined, payload);
+
+                    // Se è presente un risultato e la richiesta ha un id
+                    if(!answered && result !== undefined && id !== 0) {
+                        // Aggiorno il flag
+                        answered = true;
+
+                        // Invio il frame di risposta
+                        const frame = Buffer.concat([ Buffer.from([ 4, id ]), this.encode(result) ]);
+                        this.socket!.send(frame);
+                    }
+                }
+        
+                // Ottengo gli handler generici
+                const genericHandlers = this.handlers['*'] ?? [];
+        
+                for(const handler of genericHandlers)
+                    handler.call(undefined, eventName, payload);
+        
+                // Verifico se era necessaria una risposta ma non ho trovato nessun handler
+                if(!answered && firstByte === 3) {
+                    // TODO: Sollevo un errore
+                }
+        
+                break;
             }
-    
-            // Ottengo gli handler generici
-            const genericHandlers = this.handlers['*'] ?? [];
-    
-            for(const handler of genericHandlers)
-                handler.call(undefined, eventName, payload);
-    
-            // Verifico se era necessaria una risposta ma non ho trovato nessun handler
-            if(!answered && id !== 0) {
-                // TODO: Sollevo un errore
+
+            case 4: { // Risposta ad un evento sollevato precedentemente
+                // Estrapolo l'id della richiesta
+                const id = data[1];
+
+                // Estrapolo la funzione di risoluzione della richiesta in sospeso
+                const resolve = this.pendingRequests[id];
+                            
+                if(resolve == undefined) {
+                    // TODO: Sollevo un errore
+                    return;
+                }
+
+                // Estrapolo il payload
+                const payload = this.decode(data.slice(2));
+
+                // Richiamo la funzione
+                resolve(payload);
+                break;
             }
-    
-            return;
         }
-    
-        // Altrimenti è una risposta
-        const resolve = this.pendingRequests[id];
-    
-        if(resolve == undefined) {
-            // TODO: Sollevo un errore
-            return;
-        }
-    
-        // Estrapolo il payload
-        const payload = this.decode(data.slice(1));
-    
-        // Richiamo la funzione
-        resolve(payload);
     }
 
 
@@ -437,8 +475,7 @@ export default class Client {
      * @returns Il dato originale, tratto dal contenuto in JSON del Buffer
      */
     private decode(data: Uint8Array): any {
-        const str = new TextDecoder().decode(data);
-        return JSON.parse(str);
+        return JSON.parse(new TextDecoder().decode(data));
     }
 
 
