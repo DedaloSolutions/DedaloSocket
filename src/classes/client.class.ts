@@ -1,4 +1,22 @@
-import WebSocket, { Event, MessageEvent, CloseEvent } from "ws";
+// Wrapper per la classe Websocket
+let WebSocketClass: typeof WebSocket;
+
+// Se WebSocket non è definito
+if(typeof WebSocket === "undefined") {
+    // Significa che siamo in un'ambiente NodeJS, importo dinamicamente il pacchetto
+    import("ws").then(
+        (ws) => {
+            WebSocketClass = <unknown> ws.WebSocket as typeof WebSocket;
+        }
+    ).catch(
+        () => {
+            throw new Error("WebSocket is not available. Please install the 'ws' package with 'npm install ws'");
+        }
+    );
+} else 
+    // Altrimenti, se è definita, la assegno alla variabile wrapper
+    WebSocketClass = WebSocket;
+
 
 export default class Client {
     private heartbeatInterval: number = (5 * 1000) + 500;  // L'intervallo nel quale il server manda un ping + l'intervallo di trasporto dal client al server
@@ -26,7 +44,7 @@ export default class Client {
 
 
     /**
-     * Connette il websocket
+     * Connette il WebSocketClass
      * @param url L'url al quale connettersi. Obbligatorio alla prima connessione.
      * @param allowReject Opzionale, indica se sollevare eccezioni in caso di errore. Default: false
      * @param reconnectTimeout Opzionale, indica il periodo di tempo in ms prima di ritentare la connessione. Se non specificato, mantiene l'ultimo valore inserito.
@@ -34,11 +52,11 @@ export default class Client {
     public async connect({ url, allowReject, handshakeData, reconnectTimeout }: { url?: string, allowReject?: boolean, handshakeData?: any, reconnectTimeout?: number | null } = {}): Promise<void> {
         return new Promise<void>(
             (resolve, reject) => {
-                // Verifico che il websocket non sia già istanziato OPPURE già connesso
-                if(this.socket != undefined && this.socket.readyState === WebSocket.OPEN) {
+                // Verifico che il WebSocketClass non sia già istanziato OPPURE già connesso
+                if(this.socket != undefined && this.socket.readyState === WebSocketClass.OPEN) {
                     // Se posso sollevare un'eccezione
                     if(allowReject !== true)
-                        reject(new Error('The websocket is already connected'));
+                        reject(new Error('The WebSocketClass is already connected'));
                     else
                         // Altrimenti termino la promise
                         resolve();
@@ -73,22 +91,22 @@ export default class Client {
                     this.handshakeData = handshakeData;
 
 
-                // Inizializzo il websocket
-                this.socket = new WebSocket(this.url);
+                // Inizializzo il WebSocketClass
+                this.socket = new WebSocketClass(this.url);
 
 
                 // Aggiungo i listener
-                this.socket.onopen = (event: Event) => {
+                this.socket!.onopen = (event: Event) => {
                     // Sollevo l'evento
                     this.raise('open', event);
                 }
 
-                this.socket.onerror = (event: Event) => {
+                this.socket!.onerror = (event: Event) => {
                     // Sollevo l'evento
                     this.raise('error', event);
                 }
 
-                this.socket.onmessage = (event: MessageEvent) => {
+                this.socket!.onmessage = (event: MessageEvent) => {
                     // Gestisco l'evento e lo decodifico
                     this.handle(event);
 
@@ -96,7 +114,7 @@ export default class Client {
                     this.checkHeartbeat();
                 }
 
-                this.socket.onclose = (event: CloseEvent) => {
+                this.socket!.onclose = (event: CloseEvent) => {
                     // Se è presente un timeout per l'heartbeat
                     if(this.heartbeatTimeout != undefined)
                         // Lo rimuovo
@@ -120,8 +138,8 @@ export default class Client {
                 const error = (err: Event) => { allowReject ? reject(err) : resolve(); cleanup(); } // Sollevo un'errore nella promise
  
                 // Aggiungo i listener per la promise
-                this.socket.addEventListener('open', connected, { once: true })
-                this.socket.addEventListener('error', error, { once: true });
+                this.socket!.addEventListener('open', connected, { once: true })
+                this.socket!.addEventListener('error', error, { once: true });
 
                 // Funzione di supporto per eliminare i listener correlati alla promise
                 const cleanup = () => {
@@ -133,16 +151,16 @@ export default class Client {
     }
 
     /**
-     * Disconnette il websocket
+     * Disconnette il WebSocketClass
      * @param code Il codice di stato con il quale chiudere la connessione
      * @param reason La ragione per il quale la connessione è stata chiusa
      */
     public async disconnect(code?: number, reason?: string): Promise<void> {
         return new Promise<void>(
             (resolve, reject) => {
-                // Mi assicuro che il websocket non sia già disconnesso
-                if(this.socket == undefined || this.socket.readyState === WebSocket.CLOSING || this.socket.readyState === WebSocket.CLOSED)
-                    return reject(new Error('The websocket isn\'t connected or is already trying to close the connection'));
+                // Mi assicuro che il WebSocketClass non sia già disconnesso
+                if(this.socket == undefined || this.socket.readyState === WebSocketClass.CLOSING || this.socket.readyState === WebSocketClass.CLOSED)
+                    return reject(new Error('The WebSocketClass isn\'t connected or is already trying to close the connection'));
 
                 // Imposto il flag all'interno della classe
                 this.requestedDisconnected = true;
@@ -171,20 +189,20 @@ export default class Client {
     }
 
     /**
-     * Ottiene lo stato attuale del websocket
+     * Ottiene lo stato attuale del WebSocketClass
      */
     get status(): 'connecting' | 'handshake' | 'open' | 'closing' | 'closed' {
         switch(this.socket?.readyState) {
-            case WebSocket.CONNECTING:
+            case WebSocketClass.CONNECTING:
                 return 'connecting';
 
-            case WebSocket.OPEN:
+            case WebSocketClass.OPEN:
                 return (this.handshakeStatus === 'completed') ? 'open' : 'handshake';
 
-            case WebSocket.CLOSING:
+            case WebSocketClass.CLOSING:
                 return 'closing';
 
-            case WebSocket.CLOSED:
+            case WebSocketClass.CLOSED:
             default:
                 return 'closed';
         }
@@ -194,7 +212,7 @@ export default class Client {
     /**
      * Funzione di supporto interna
      * Richiamata alla connessione o all'arrivo di ping o messaggi.
-     * Verifica che i ping del server arrivino e che, quindi, il websocket sia ancora connesso.
+     * Verifica che i ping del server arrivino e che, quindi, il WebSocketClass sia ancora connesso.
      */
     private checkHeartbeat = () => {
         // Se è presente, rimuovo il timeout di heartbeat
@@ -205,7 +223,7 @@ export default class Client {
         this.heartbeatTimeout = setTimeout(
             () => {
                 // Verifico sia presente un socket connesso
-                if(this.socket != undefined && this.socket.readyState !== WebSocket.OPEN)
+                if(this.socket != undefined && this.socket.readyState !== WebSocketClass.OPEN)
                     return;
 
                 // Il server non ha effettuato richieste di ping; mi disconnetto
@@ -222,10 +240,10 @@ export default class Client {
      * @param callback La funzione di callback; se presente, richiede una risposta al server e richiama il callback con la risposta come parametro
      * @param requestTimeout Opzionale, il tempo in ms dopo il quale considerare la richiesta in timeout
      */
-    public async emit(eventName: string, payload: any, callback?: (response: any) => void, requestTimeout: number = 5 * 1000): Promise<void> {
-        // Mi assicuro che il websocket sia connesso
+    public emit(eventName: string, payload: any, callback?: (response: any) => void, requestTimeout: number = 5 * 1000): void {
+        // Mi assicuro che il WebSocketClass sia connesso
         if(this.socket == undefined || this.status !== 'open')
-            throw new Error('The websocket is not connected');
+            throw new Error('The WebSocketClass is not connected');
     
         // Mi assicuro che non sia un evento gestito dalla classe
         if(['handshake', 'open', 'error', 'close', '*'].includes(eventName))
@@ -287,18 +305,7 @@ export default class Client {
         frame.set(payloadBytes, 2 + ((callback != undefined) ? 1 : 0) + eventNameBytes.length);
     
         // Invio il frame
-        await new Promise<void>(
-            (resolve, reject) => {
-                this.socket!.send(frame,
-                    (err) => {
-                        if(err != undefined)
-                            return reject(err);
-
-                        resolve();
-                    }
-                );
-            }
-        )
+        this.socket!.send(frame);
     }
 
     /**
@@ -470,7 +477,7 @@ export default class Client {
 
     /**
      * Funzione di supporto interna
-     * Richiamata dopo aver ricevuto una richiesta o una risposta dal websocket
+     * Richiamata dopo aver ricevuto una richiesta o una risposta dal WebSocketClass
      * @param data Il Buffer da decodificare 
      * @returns Il dato originale, tratto dal contenuto in JSON del Buffer
      */

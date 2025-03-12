@@ -62,16 +62,20 @@ import { Server, Client } from './src';
                 )
 
 
-                /* Sollevo un'evento "echo"
+                // Sollevo un'evento "echo"
                 console.log('[Server] Emitted event "echo" with ', { surname: 'Ravera' });
 
                 await socket.emit('echo', { surname: 'Ravera' },
                     (response) => {
                         console.log('[Server] Event "echo" responded with ', response);
                     }
-                ) */
+                ) 
 
-                await socket.emit('log', { event: 'fromServer' } );
+                setTimeout(
+                    () => {
+                        socket.emit('log', { event: 'fromServer' } );
+                    },
+                1 * 1000);
             }
         );
 
@@ -119,17 +123,21 @@ import { Server, Client } from './src';
                     }
                 )
 
-                /* Sollevo un'evento "echo"
+                // Sollevo un'evento "echo"
                 console.log('[Client] Emitted event "echo" with', { name: 'Elia' });
 
                 await client.emit('echo', { name: 'Elia' }, 
                     (response) => {
                         console.log('[Client] Event "echo" responded with ', response);
                     }
-                ); */
+                );
 
-                await client.emit('log', { event: 'fromClient' });
-                
+                setTimeout(
+                    () => {
+                        client.emit('log', { event: 'fromClient' });
+                    },
+                1 * 1000);
+
 
                 // Disconnetto il client dopo 5 secondi
                 setTimeout(() => client.disconnect(), 60 * 1000);
