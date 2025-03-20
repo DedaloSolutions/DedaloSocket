@@ -45,37 +45,6 @@ import { Server, Client } from './src';
                         console.log('[Server] Received event "log" with data ', data);
                     }
                 )
-
-                // Attendo che finisca l'handshake
-                await new Promise<void>(
-                    (resolve) => {
-                        const interval = setInterval(
-                            () => {
-                                if(socket.status !== 'open')
-                                    return;
-
-                                clearInterval(interval);
-                                resolve();
-                            },
-                        100);
-                    }
-                )
-
-
-                // Sollevo un'evento "echo"
-                console.log('[Server] Emitted event "echo" with ', { surname: 'Ravera' });
-
-                await socket.emit('echo', { surname: 'Ravera' },
-                    (response) => {
-                        console.log('[Server] Event "echo" responded with ', response);
-                    }
-                ) 
-
-                setTimeout(
-                    () => {
-                        socket.emit('log', { event: 'fromServer' } );
-                    },
-                1 * 1000);
             }
         );
 
@@ -89,10 +58,7 @@ import { Server, Client } from './src';
                 const client = new Client();
 
                 // Connetto il client
-                await client.connect({
-                    url: 'ws://localhost:3000',
-                    reconnectTimeout: 5 * 1000
-                });
+                await client.connect('ws://localhost:3000');
 
                 // Imposto l'handler per l'evento "echo", che restituisce il payload
                 client.on('echo', 
@@ -125,22 +91,19 @@ import { Server, Client } from './src';
 
                 // Sollevo un'evento "echo"
                 console.log('[Client] Emitted event "echo" with', { name: 'Elia' });
-
+                
                 await client.emit('echo', { name: 'Elia' }, 
                     (response) => {
                         console.log('[Client] Event "echo" responded with ', response);
                     }
                 );
 
-                setTimeout(
-                    () => {
-                        client.emit('log', { event: 'fromClient' });
-                    },
-                1 * 1000);
-
+                await client.emit('log', { event: 'fromClient' });
+                
+                
 
                 // Disconnetto il client dopo 5 secondi
-                setTimeout(() => client.disconnect(), 60 * 1000);
+                // setTimeout(() => client.disconnect(), 60 * 1000);
             },
         5 * 1000)
     }
