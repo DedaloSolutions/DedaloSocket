@@ -24,14 +24,10 @@ export default class Server {
                 // Aggiungo l'handler per sollevare l'evento della connessione all'handshake
                 client.on('handshake',
                     (handshakeData) => {
-                        
+                        // Sollevo l'evento per il websocket appena connesso
+                        this.raise('connection', [uuid, client, handshakeData]);
                     }
                 )
-
-                // Sollevo l'evento per il websocket appena connesso
-                this.raise('connection', [uuid, client, null]);
-                
-
 
                 // Aggiungo l'handler per rimuovere il client alla disconnessione
                 client.on('close',

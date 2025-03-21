@@ -45,6 +45,7 @@ import { Server, Client } from './src';
                         console.log('[Server] Received event "log" with data ', data);
                     }
                 )
+
             }
         );
 
@@ -89,23 +90,21 @@ import { Server, Client } from './src';
                     }
                 )
 
-                // Sollevo un'evento "echo"
+                /* Sollevo un'evento "echo"
                 console.log('[Client] Emitted event "echo" with', { name: 'Elia' });
                 
                 await client.emit('echo', { name: 'Elia' }, 
                     (response) => {
                         console.log('[Client] Event "echo" responded with ', response);
-                    },
-                120 * 1000);
-
-
+                    }
+                );
 
                 await client.emit('log', { event: 'fromClient' });
-                
+                */
                 
 
                 // Disconnetto il client dopo 5 secondi
-                // setTimeout(() => client.disconnect(), 60 * 1000);
+                // setTimeout(() => client.disconnect(), 10 * 1000);
             },
         5 * 1000)
     }
