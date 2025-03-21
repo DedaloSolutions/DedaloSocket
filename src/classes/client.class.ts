@@ -13,9 +13,6 @@ export default class Client {
     private requestId: number = 1;
     private pendingRequests: { [id: number]: (data: any) => void } = {};
 
-    private partialBuffer?: { expectedLength: number, buffer: Buffer };
-    public handshakeData: { [key: string]: any } = {};
-
     private handlers: {
         error?: Array<(text: string) => void>,
         close?: Array<(data: { code: number, reason: string }) => void>,
@@ -77,7 +74,7 @@ export default class Client {
                             this.socket = connection;
 
                             // Aggiungo gli eventi al socket
-                            this.socket.on('data', (data) => this.rawHandle(data));
+                            this.socket.on('data', (data) => this.handle(data));
                             this.socket.on('error', (err) => this.raise('error', err));
 
                             // Aggiorno lo stato
@@ -294,19 +291,33 @@ export default class Client {
 
         // Scrivo il frame sul socket
         return new Promise<void>(
-            (resolve, reject) => {
-                this.socket.write(frame, undefined,
-                    (err) => {
-                        if(err != undefined)
-                            return reject(err);
+            async (resolve, reject) => {
+                //console.log('[Client] sent     ' + frame.toJSON().data);
 
-                        resolve();
+                // Scrivo il buffer, verificando se il buffer è troppo grosso e il socket sta "drain-ando"
+                const isDraining = this.socket.write(frame, undefined,
+                    (err) => {
+                        // Se nessun errore è presente
+                        if(err == undefined)
+                            return;
+
+                        // Sollevo un'errore nella promise
+                        reject(err);
                     }
                 );
+
+                // Se il buffer sta ancora scrivendo
+                if(!isDraining)
+                    // Attendo che il drain sia finito
+                    await new Promise(resolve => this.socket.once('drain', resolve));
+
+                // Termino la promise
+                resolve();
             }
         );
     }
 
+    
     /**
      * Solleva un'evento e invia la richiesta al client
      * @param eventName Il nome dell'evento
@@ -314,7 +325,7 @@ export default class Client {
      * @param callback La funzione di callback; se presente, richiede una risposta al server e richiama il callback con la risposta come parametro
      * @param requestTimeout Opzionale, il tempo in ms dopo il quale considerare la richiesta in timeout
      */
-    public async emit(eventName: string, payload: any, callback?: (response: any) => void, requestTimeout: number = 5 * 1000): Promise<any> {
+    public async emit(eventName: string, payload: any, callback?: (response: any) => Promise<void> | void, requestTimeout: number = 5 * 1000): Promise<void> {
         // Mi assicuro che il websocket sia connesso
         if(this.socket == undefined || this.status !== 'open')
             throw new Error('The websocket is not connected');
@@ -336,7 +347,6 @@ export default class Client {
         // Incremento il requestId fino a 255
         this.requestId = (this.requestId + 1) % 256;
     
-
         // Imposto il timeout per sollevare un'errore nel caso non ci fosse una risposta
         const timeout = setTimeout(
             () => {
@@ -344,8 +354,7 @@ export default class Client {
                 delete this.pendingRequests[id];
 
                 // Richiamo il callback con un'errore
-                const exception = new Error('Timeout');
-                callback?.call(undefined, exception);
+                callback?.call(undefined, new Error('Timeout'));
             },
         requestTimeout);
 
@@ -357,19 +366,19 @@ export default class Client {
             // Richiamo il callback con la risposta
             callback?.call(undefined, response);
         };
+
         
     
         // Trasformo il payload in Buffer
         const payloadBytes = this.encode(payload);
         
         // Costruisco il frame
-        const frame = Buffer.alloc(7 + eventNameBytes.length + payloadBytes.length);
-        frame.writeUInt32BE(3 + eventNameBytes.length + payloadBytes.length, 0);  // La lunghezza del payload
-        frame.writeUInt8(2, 4); // Il tipo di pacchetto, 2 per una richiesta (1 byte)
-        frame.writeUInt8(id, 5); // L'id della richiesta (1 byte)
-        frame.writeUInt8(eventNameBytes.length, 6); // La lunghezza del nome dell'evento (1 byte)
-        eventNameBytes.copy(frame, 7); // Il nome dell'evento
-        payloadBytes.copy(frame, 7 + eventNameBytes.length); // Il payload
+        const frame = Buffer.alloc(3 + eventNameBytes.length + payloadBytes.length);
+        frame.writeUInt8(2, 0); // Il tipo di pacchetto, 2 per una richiesta (1 byte)
+        frame.writeUInt8(id, 1); // L'id della richiesta (1 byte)
+        frame.writeUInt8(eventNameBytes.length, 2); // La lunghezza del nome dell'evento (1 byte)
+        eventNameBytes.copy(frame, 3); // Il nome dell'evento
+        payloadBytes.copy(frame, 3 + eventNameBytes.length); // Il payload
         
         // Invio il frame
         await this.send('binary', frame);
@@ -381,14 +390,14 @@ export default class Client {
      * Decodifica i dati in arrivo secondo il protocollo websocket
      * @param rawData I dati in arrivo dal websocket
      */
-    private rawHandle(payload: Buffer): void {
+    private async handle(rawData: Buffer): Promise<void> {
         // Il primo byte contiene il bit di FIN e l'opcode
-        const firstByte = payload[0];
+        const firstByte = rawData[0];
         const fin = (firstByte & 0x80) !== 0; // Ottengo il bit di FIN (1 se è un frame finale)
         const opcode = firstByte & 0x0F; // Estraggo l'opcode (gli ultimi 4 bit)
     
         // Il secondo byte contiene il bit di MASK e la lunghezza del payload
-        const secondByte = payload[1];
+        const secondByte = rawData[1];
         const masked = (secondByte & 0x80) !== 0; // Ottengo il bit di MASK (1 se il payload è mascherato)
         let payloadLength = secondByte & 0x7F; // Estraggo la lunghezza del payload (ultimi 7 bit)
     
@@ -396,20 +405,20 @@ export default class Client {
     
         // Determino la lunghezza effettiva del payload
         if (payloadLength === 126) {
-            payloadLength = payload.readUInt16BE(offset);
+            payloadLength = rawData.readUInt16BE(offset);
             offset += 2;
         } else if (payloadLength === 127) {
-            payloadLength = Number(payload.readBigUInt64BE(offset)); // Uso BigInt per evitare shifting
+            payloadLength = Number(rawData.readBigUInt64BE(offset)); // Uso BigInt per evitare shifting
             offset += 8;
         }
     
         // Estraggo la maschera se presente
-        const maskKey = masked ? payload.slice(offset, offset + 4) : Buffer.alloc(0);
+        const maskKey = masked ? rawData.slice(offset, offset + 4) : Buffer.alloc(0);
         if(masked)
             offset += 4;
     
         // Estraggo il payload
-        let data = payload.slice(offset, offset + payloadLength);
+        let data = rawData.slice(offset, offset + payloadLength);
     
         // Se la maschera è presente, la applico al payload
         if(masked) {
@@ -421,7 +430,11 @@ export default class Client {
             data = unmaskedPayload;
         }
     
-
+        // Se sono disponibili ulteriori dati nel buffer in arrivo
+        if(rawData.length > offset + payloadLength)
+            // Richiamo la funzione in modo ricorsivo, ignorando il buffer che verrà gestito in questa chiamata
+            this.handle(rawData.subarray(offset + payloadLength));
+        
         
         // Gestione dei frame in base all'opcode
         switch (opcode) {
@@ -431,79 +444,114 @@ export default class Client {
                 break;
 
             case 0x2: { // Binary
-                let offset = 0;
+                // Estrapolo il primo byte
+                const firstByte = data.readUInt8(0);
 
-                // Se c'è un buffer parziale
-                if(this.partialBuffer != undefined) {
-                    // Estrapolo lunghezza attesa e la lunghezza effettiva (dalla somma del vecchio e nuovo buffer)
-                    const expectedLength = this.partialBuffer.expectedLength;
-                    const actualLength = data.length + this.partialBuffer.buffer.length;
-            
-                    // Se la grandezza corrisponde
-                    if(expectedLength === actualLength) {
-                        // Unisco il vecchio e il nuovo buffer
-                        const payload = Buffer.concat([ this.partialBuffer.buffer, data ]);
+                // Estrapolo il tipo di messaggio
+                switch(firstByte) {
+                    case 0: { // Ping
+                        // Ottengo il payload associato al ping
+                        const payload = data.subarray(1);
 
-                        // Rimuovo il buffer parziale
-                        delete this.partialBuffer;
+                        // Costruisco un frame di risposta
+                        const frame = Buffer.alloc(5 + data.length);
+                        frame.writeUInt8(1, 0); // Il quinto byte indica il tipo di pacchetto; 1 per un Pong
+                        payload.copy(frame, 1); // Il resto del frame contiene il payload inviato con il ping
 
-                        // Gestisco il payload
-                        this.handle(payload);
+                        // Invio il payload
+                        this.send('binary', frame);
 
-                        // Esco dalla funzione
-                        return;
-                    } else if (expectedLength > actualLength) {
-                        // Se la nuova lunghezza non soddisfa la lunghezza attesa, aggiorno il buffer in sospeso
-                        this.partialBuffer.buffer = Buffer.concat([ this.partialBuffer.buffer, data ]);
-
-                        // Esco dalla funzione
-                        return;
-                    } else {
-                        // Se sono presenti più dati rispetto alla lunghezza attesa
-                        // Ottengo la lunghezza in eccesso
-                        const missingLength = expectedLength - this.partialBuffer.buffer.length;
-
-                        // Imposto l'offset a partire dai dati in eccesso
-                        offset = missingLength;
-
-
-                        // Costuisco il payload completo
-                        const payload = Buffer.concat([ this.partialBuffer.buffer, data.subarray(0, missingLength) ]);
-
-                        // Elimino il buffer temporaneo
-                        delete this.partialBuffer;
-
-                        // Gestisco il payload
-                        this.handle(payload);
-                    }
-                }
-            
-                // Processo i dati rimanenti, assicurandomi che ci siano almeno i 4 byte di lunghezza
-                while(offset + 4 <= data.length) {
-                    // Leggo la lunghezza attesa
-                    const expectedLength = data.readUInt32BE(offset);
-                    offset += 4;
-            
-                    // Se non sono disponibili abbastanza dati
-                    if(offset + expectedLength > data.length) {
-                        // Significa che è un messaggio incompleto, salvo il buffer
-                        this.partialBuffer = {
-                            expectedLength,
-                            buffer: data.subarray(offset)
-                        };
-
-                        // Esco dal ciclo
                         break;
                     }
-            
-                    // Altrimenti estrapolo il payload
-                    const payload = data.subarray(offset, offset + expectedLength);
 
-                    // Gestitisco il payload
-                    this.handle(payload);
+                    case 1: { // Pong
+                        
+                        break;
+                    }
 
-                    // Aggiorno l'offset di lettura
-                    offset += expectedLength;
+                    case 2: { // Richiesta
+                        // Estrapolo l'id del messaggio, se è presente
+                        const id = data.readUInt8(1);
+                    
+
+                        // Estraggo la lunghezza del nome dell'evento
+                        const eventNameLength = data.readUInt8(2);
+                
+                        // Estraggo il nome dell'evento
+                        const eventName = data.subarray(3, 3 + eventNameLength).toString('utf-8');
+                
+                        
+                        // Mi assicuro che non sia un evento gestito dalla classe
+                        if(['handshake', 'open', 'error', 'close', '*'].includes(eventName)) {
+                            // Sollevo un'errore
+                            this.raise('error', new Error(`Received emit from client for a reserved event: ${eventName}`));
+                            
+                            // Esco dalla funzione
+                            return;
+                        }
+                    
+
+                        // Estraggo il payload
+                        const payload = this.decode(data.subarray(3 + eventNameLength));
+                
+                        // Ottengo gli handler collegati a quell'evento
+                        const specificHandlers = this.handlers[eventName] ?? [];
+                
+                        // Dichiaro la variabile che conterrà il risultato dell'handler richiamato
+                        let result: any;
+
+                        for(const handler of specificHandlers) {
+                            // Richiamo l'handler
+                            const handlerResult = await handler.call(undefined, payload);
+
+                            // Se non è presente un risultato
+                            if(result === undefined)
+                                // Valorizzo la variabile
+                                result = handlerResult;
+                        }
+
+
+                        // Converto il valore restituito dall'handler in un Buffer
+                        const resultBuffer = this.encode(result ?? null);
+
+                        // Costruisco il frame da inviare
+                        const frame = Buffer.alloc(2 + resultBuffer.length);
+                        frame.writeUInt8(4, 0); // Il quinto byte indica il tipo di messaggio; 4 indica una Risposta
+                        frame.writeUInt8(id, 1); // Il sesto byte contiene l'id della risposta
+                        resultBuffer.copy(frame, 2); // Il resto del frame è la risposta
+
+                        // Invio il frame
+                        this.send('binary', frame);
+
+                
+                        // Ottengo gli handler generici
+                        const genericHandlers = this.handlers['*'] ?? [];
+                
+                        for(const handler of genericHandlers)
+                            handler.call(undefined, eventName, data);
+                
+                        break;
+                    }
+
+                    case 4: { // Risposta
+                        // Estrapolo l'id della richiesta
+                        const id = data.readUInt8(1);
+
+                        // Estrapolo la funzione di risoluzione della richiesta in sospeso
+                        const resolve = this.pendingRequests[id];
+                                    
+                        if(resolve == undefined) {
+                            // TODO: Sollevo un errore
+                            return;
+                        }
+
+                        // Estrapolo il payload
+                        const payload = this.decode(data.subarray(2));
+
+                        // Richiamo la funzione
+                        resolve(payload);
+                        break;
+                    }
                 }
 
                 break;
@@ -540,125 +588,6 @@ export default class Client {
     
             default:
                 this.raise('error', new Error(`Received message with unsupported opcode: ${opcode}`));
-        }
-    }
-
-    /**
-     * Funzione di supporto interna
-     * Decodifica i dati secondo il procollo proprietario
-     * @param data Il payload estrapolato dai dati in arrivo dal websocket
-     */
-    private handle(data: Buffer): void {
-        // Estrapolo il primo byte
-        const firstByte = data.readUInt8(0);
-
-        // Estrapolo il tipo di messaggio
-        switch(firstByte) {
-            case 0: { // Ping
-                // Ottengo il payload associato al ping
-                const payload = data.subarray(1);
-
-                // Costruisco un frame di risposta
-                const frame = Buffer.alloc(5 + data.length);
-                frame.writeUInt32BE(payload.length + 1, 0); // I primi 4 byte indicano la lunghezza nel payload
-                frame.writeUInt8(1, 4); // Il quinto byte indica il tipo di pacchetto; 4 per un Pong
-                payload.copy(frame, 5); // Il resto del frame contiene il payload inviato con il ping
-
-                // Invio il payload
-                this.send('binary', frame);
-
-                break;
-            }
-
-            case 1: { // Pong
-                
-                break;
-            }
-
-            case 2: { // Richiesta
-                // Estrapolo l'id del messaggio, se è presente
-                const id = data.readUInt8(1);
-            
-
-                // Estraggo la lunghezza del nome dell'evento
-                const eventNameLength = data.readUInt8(2);
-        
-                // Estraggo il nome dell'evento
-                const eventName = data.subarray(3, 3 + eventNameLength).toString('utf-8');
-        
-                
-                // Mi assicuro che non sia un evento gestito dalla classe
-                if(['handshake', 'open', 'error', 'close', '*'].includes(eventName)) {
-                    // Sollevo un'errore
-                    this.raise('error', new Error(`Received emit from client for a reserved event: ${eventName}`));
-                    
-                    // Esco dalla funzione
-                    return;
-                }
-            
-
-                // Estraggo il payload
-                const payload = this.decode(data.subarray(3 + eventNameLength));
-        
-                // Ottengo gli handler collegati a quell'evento
-                const specificHandlers = this.handlers[eventName] ?? [];
-        
-                // Dichiaro la variabile che conterrà il risultato dell'handler richiamato
-                let result: any;
-
-                for(const handler of specificHandlers) {
-                    // Richiamo l'handler
-                    const handlerResult = handler.call(undefined, payload);
-
-                    // Se non è presente un risultato
-                    if(result === undefined)
-                        // Valorizzo la variabile
-                        result = handlerResult;
-                }
-
-
-                // Converto il valore restituito dall'handler in un Buffer
-                const resultBuffer = this.encode(result ?? null);
-
-                // Costruisco il frame da inviare
-                const frame = Buffer.alloc(6 + resultBuffer.length);
-                frame.writeUInt32BE(2 + resultBuffer.length, 0); // I primi 4 byte indicano la lunghezza del buffer
-                frame.writeUInt8(4, 4); // Il quinto byte indica il tipo di messaggio; 4 indica una Risposta
-                frame.writeUInt8(id, 5); // Il sesto byte contiene l'id della risposta
-                resultBuffer.copy(frame, 6); // Il resto del frame è la risposta
-
-                // Invio il frame
-                this.send('binary', frame);
-
-        
-                // Ottengo gli handler generici
-                const genericHandlers = this.handlers['*'] ?? [];
-        
-                for(const handler of genericHandlers)
-                    handler.call(undefined, eventName, data);
-        
-                break;
-            }
-
-            case 4: { // Risposta
-                // Estrapolo l'id della richiesta
-                const id = data.readUInt8(1);
-
-                // Estrapolo la funzione di risoluzione della richiesta in sospeso
-                const resolve = this.pendingRequests[id];
-                            
-                if(resolve == undefined) {
-                    // TODO: Sollevo un errore
-                    return;
-                }
-
-                // Estrapolo il payload
-                const payload = this.decode(data.subarray(2));
-
-                // Richiamo la funzione
-                resolve(payload);
-                break;
-            }
         }
     }
 

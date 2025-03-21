@@ -95,8 +95,10 @@ import { Server, Client } from './src';
                 await client.emit('echo', { name: 'Elia' }, 
                     (response) => {
                         console.log('[Client] Event "echo" responded with ', response);
-                    }
-                );
+                    },
+                120 * 1000);
+
+
 
                 await client.emit('log', { event: 'fromClient' });
                 
