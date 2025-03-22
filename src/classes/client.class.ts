@@ -16,7 +16,6 @@ export default class Client {
     private handlers: {
         error?: Array<(text: string) => void>,
         close?: Array<(data: { code: number, reason: string }) => void>,
-        '*'?: Array<(type: string, data: any) => void>
     } & {
         [eventName: string]: Array<(data: any) => any>
     } = {};
@@ -468,13 +467,6 @@ export default class Client {
                             await this.send('binary', frame);
                         }
 
-                
-                        // Ottengo gli handler generici
-                        const genericHandlers = this.handlers['*'] ?? [];
-                
-                        for(const handler of genericHandlers)
-                            handler.call(undefined, eventName, data);
-                
                         break;
                     }
 
@@ -741,9 +733,8 @@ export default class Client {
      */
     public on(type: 'error', handler: (error: Error) => void): void;
     public on(type: 'close', handler: (data: { code: number, reason: string }) => void): void;
-    public on(type: '*', handler: (type: string, data: any) => void): void;
     public on(type: string, handler: (data: any) => any): void;
-    public on(type: string, handler: ((data: any) => void) | ((error: Error) => void) | ((data: { code: number, reason: string }) => void) | ((type: string, data: any) => void) | ((data: any) => any)): void {
+    public on(type: string, handler: ((data: any) => void) | ((error: Error) => void) | ((data: { code: number, reason: string }) => void) | ((data: any) => any)): void {
         // Mi assicuro che l'array sia inizializzato
         if(this.handlers[type] == undefined)
             this.handlers[type] = [];
@@ -759,9 +750,8 @@ export default class Client {
      */
     public off(type: 'error', handler?: (error: Error) => void): void;
     public off(type: 'close', handler?: (data: { code: number, reason: string }) => void): void;
-    public off(type: '*', handler?: (type: string, data: any) => any): void;
     public off(type: string, handler?: (data: any) => any): void;
-    public off(type: string, handler?: ((data: any) => void) | ((error: Error) => void) | ((data: { code: number, reason: string }) => void) | ((type: string, data: any) => any) | ((data: any) => any)): void {
+    public off(type: string, handler?: ((data: any) => void) | ((error: Error) => void) | ((data: { code: number, reason: string }) => void) | ((data: any) => any)): void {
         // Se non è presente un handler da eliminare
         if(handler == undefined) {
             // Rimuovo tutti gli handler del tipo specificato
@@ -801,12 +791,5 @@ export default class Client {
         for(const handler of specificHandlers)
             // Richiamo l'handler
             handler(data as any);
-
-        
-        // Estrapolo gli handlers generici
-        const genericHandlers = (this.handlers['*'] ?? []);
-
-        for(const handler of genericHandlers)
-            handler(type, data as any);
     }
 }

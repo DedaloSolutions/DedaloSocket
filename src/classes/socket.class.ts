@@ -17,7 +17,6 @@ export default class Socket {
         handshake?: Array<(data: any) => boolean>,
         error?: Array<(text: string) => void>,
         close?: Array<(data: { code: number, reason: string }) => void>,
-        '*'?: Array<(type: string, data: any) => void>
     } & {
         [eventName: string]: Array<(data: any) => any>
     } = {};
@@ -396,13 +395,6 @@ export default class Socket {
                             await this.send('binary', frame);
                         }
                 
-
-                        // Ottengo gli handler generici
-                        const genericHandlers = this.handlers['*'] ?? [];
-                
-                        for(const handler of genericHandlers)
-                            handler.call(undefined, eventName, data);
-                
                         break;
                     }
 
@@ -613,7 +605,7 @@ export default class Socket {
     
         if(callback != undefined) {
             // Incremento il requestId fino a 255, evitando lo zero
-            this.requestId = ((this.requestId + 1) % 256) || 1
+            this.requestId = ((this.requestId + 1) % 256) || 1;
         
             // Imposto il timeout per sollevare un'errore nel caso non ci fosse una risposta
             const timeout = setTimeout(
@@ -660,9 +652,8 @@ export default class Socket {
     public on(type: 'handshake', handler: (data: any) => void): void;
     public on(type: 'error', handler: (error: Error) => void): void;
     public on(type: 'close', handler: (data: { code: number, reason: string }) => void): void;
-    public on(type: '*', handler: (type: string, data: any) => void): void;
     public on(type: string, handler: (data: any) => any): void;
-    public on(type: string, handler: ((data: any) => void) | ((error: Error) => void) | ((data: { code: number, reason: string }) => void) | ((type: string, data: any) => void) | ((data: any) => any)): void {
+    public on(type: string, handler: ((data: any) => void) | ((error: Error) => void) | ((data: { code: number, reason: string }) => void) | ((data: any) => any)): void {
         // Mi assicuro che l'array sia inizializzato
         if(this.handlers[type] == undefined)
             this.handlers[type] = [];
@@ -679,9 +670,8 @@ export default class Socket {
     public off(type: 'handshake', handler?: (data: any) => void): void;
     public off(type: 'error', handler?: (error: Error) => void): void;
     public off(type: 'close', handler?: (data: { code: number, reason: string }) => void): void;
-    public off(type: '*', handler?: (type: string, data: any) => any): void;
     public off(type: string, handler?: (data: any) => any): void;
-    public off(type: string, handler?: ((data: any) => void) | ((error: Error) => void) | ((data: { code: number, reason: string }) => void) | ((type: string, data: any) => any) | ((data: any) => any)): void {
+    public off(type: string, handler?: ((data: any) => void) | ((error: Error) => void) | ((data: { code: number, reason: string }) => void) | ((data: any) => any)): void {
         // Se non è presente un handler da eliminare
         if(handler == undefined) {
             // Rimuovo tutti gli handler del tipo specificato
@@ -722,13 +712,6 @@ export default class Socket {
         for(const handler of specificHandlers)
             // Richiamo l'handler
             handler(data as any);
-
-        
-        // Estrapolo gli handlers generici
-        const genericHandlers = (this.handlers['*'] ?? []);
-
-        for(const handler of genericHandlers)
-            handler(type, data as any);
     }
 
 
