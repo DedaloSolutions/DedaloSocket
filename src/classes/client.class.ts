@@ -371,6 +371,9 @@ export default class Client {
                     // Aggiorno lo stato
                     this._status = 'open';
 
+                    // Richiamo la funzione per verificare la stabilità della connessione
+                    this.checkHeartbeat();
+
                     // Esco dallo switch
                     break;
                 }

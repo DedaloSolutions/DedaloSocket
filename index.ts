@@ -23,7 +23,7 @@ import { Server, Client } from './src';
 
         serverWebsocket.on('connection',
             async (uuid, socket, handshake) => {
-                console.log('[Server] Client connected with uuid ' + uuid);
+                console.log('[Server] Client connected with uuid ' + uuid + ' and handshake', handshake);
 
                 // Imposto l'handler per la disconnessione
                 socket.on('close',
@@ -46,8 +46,7 @@ import { Server, Client } from './src';
                     }
                 )
 
-
-                /* Attendo che finisca l'handshake
+                // Attendo che finisca l'handshake
                 await new Promise<void>(
                     (resolve) => {
                         const interval = setInterval(
@@ -72,66 +71,7 @@ import { Server, Client } from './src';
                 );
 
                 await socket.emit('log', { from: 'Server' });
-                */
             }
         );
-
-
-
-
-
-        setTimeout(
-            async () => {
-                // Istanzio il client
-                const client = new Client();
-
-                // Connetto il client
-                await client.connect('ws://localhost:3000', { reconnectTimeout: 10 * 1000 });
-
-                // Imposto l'handler per l'evento "echo", che restituisce il payload
-                client.on('echo', 
-                    (data) => {
-                        return data;
-                    }
-                )
-
-                // Imposto l'handler per l'evento "log", che stampa l'evento
-                client.on('log',
-                    (data) => {
-                        console.log('[Client] Received event "log" with data ', data);
-                    }
-                )
-
-                // Attendo che finisca l'handshake
-                await new Promise<void>(
-                    (resolve) => {
-                        const interval = setInterval(
-                            () => {
-                                if(client.status !== 'open')
-                                    return;
-
-                                clearInterval(interval);
-                                resolve();
-                            },
-                        100);
-                    }
-                )
-
-                /* Sollevo un'evento "echo"
-                console.log('[Client] Emitted event "echo" with', { from: 'Client' });
-                
-                await client.emit('echo', { from: 'Client' }, 
-                    (response) => {
-                        console.log('[Client] Event "echo" responded with ', response);
-                    }
-                );
-
-                await client.emit('log', { from: 'Client' });
-                */
-
-                // Disconnetto il client dopo 5 secondi
-                setTimeout(() => client.disconnect(), 5 * 1000);
-            },
-        5 * 1000)
     }
 )();

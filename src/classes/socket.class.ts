@@ -5,8 +5,8 @@ import crypto from 'crypto';
 export default class Socket {
     private _status: 'handshake' | 'open' | 'closing' | 'closed' = 'handshake';
     
-    private readonly pingInterval: number = 10 * 1000;  // Ogni quanto inviare un segnale di ping, in ms, dall'ultimo messaggio ricevuto
-    private readonly pingTimeout: number = 9 * 1000;   // Quanto attendere per una risposta pong, in ms; Dev'essere minore del pingInterval
+    private readonly pingInterval: number = 5 * 1000;  // Ogni quanto inviare un segnale di ping, in ms, dall'ultimo messaggio ricevuto
+    private readonly pingTimeout: number = 2 * 1000;   // Quanto attendere per una risposta pong, in ms; Dev'essere minore del pingInterval
     private pingRequests: { [id: number]: () => void } = {};
     private pingId: number = 1;
 
@@ -29,9 +29,6 @@ export default class Socket {
 
         // Invio le informazioni di handshake
         this.send('binary', this.encode({ pingInterval: this.pingInterval }));
-
-        // Avvio il ping per controllare la stabilità della connessione
-        this.checkHeartbeat();
     }
 
     /**
@@ -285,6 +282,9 @@ export default class Socket {
 
                     // Aggiorno lo stato
                     this._status = 'open';
+
+                    // Avvio il ping per controllare la stabilità della connessione
+                    this.checkHeartbeat();
 
                     // Esco dalla funzione
                     return;
