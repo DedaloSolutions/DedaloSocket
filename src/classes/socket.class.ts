@@ -308,7 +308,6 @@ export default class Socket {
 
                         // Invio il payload
                         this.send('binary', frame);
-
                         break;
                     }
 
@@ -415,7 +414,8 @@ export default class Socket {
                         const resolve = this.pendingRequests[id];
                                     
                         if(resolve == undefined) {
-                            // TODO: Sollevo un errore
+                            // Sollevo un errore
+                            this.raise('error', new Error(`Received a response for id ${id} but to pending request was found`));
 
                             // Esco dallo switch
                             break;

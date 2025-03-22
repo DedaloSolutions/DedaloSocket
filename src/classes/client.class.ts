@@ -486,8 +486,11 @@ export default class Client {
                         const resolve = this.pendingRequests[id];
                                     
                         if(resolve == undefined) {
-                            // TODO: Sollevo un errore
-                            return;
+                            // Sollevo un errore
+                            this.raise('error', new Error(`Received a response for id ${id} but to pending request was found`));
+                            
+                            // Esco dallo switch
+                            break;
                         }
 
                         // Estrapolo il payload
