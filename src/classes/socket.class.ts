@@ -28,6 +28,9 @@ export default class Socket {
         this.socket.on('data', (data) => this.receive(data));
         this.socket.on('error', (err) => this.raise('error', err));
 
+        // Invio le informazioni di handshake
+        this.send('binary', this.encode({ pingInterval: this.pingInterval }));
+
         // Avvio il ping per controllare la stabilità della connessione
         this.checkHeartbeat();
     }
@@ -37,10 +40,15 @@ export default class Socket {
      * @param code Il codice di stato con il quale chiudere la connessione
      * @param reason La ragione per il quale la connessione è stata chiusa
      * @param timeout Opzionale. Il tempo massimo, in ms, per attendere il pacchetto di chiusura di risposta.
+     *                Se minore o uguale a 0, allora la connessione non attende il pacchetto di risposta e chiude immediatamente la connessione. 
      */
-    public async disconnect(code: number = 1000, reason: string = '', timeout: number | null = 5000): Promise<void> {
+    public async disconnect(code: number = 1000, reason: string = '', timeout: number = 5000): Promise<void> {
         return new Promise(
             async (resolve, reject) => {
+                // Se il websocket è già disconnesso
+                if(this._status === 'closing' || this._status === 'closed')
+                    return reject(new Error('The websocket is already disconnected'));
+
                 // Creo il buffer contenente la ragione della chiusura
                 const reasonBuffer = Buffer.from(reason, 'utf-8');
 
@@ -66,74 +74,72 @@ export default class Socket {
                 // Invio il frame
                 this.socket.write(frame);
 
-
                 // Aggiorno lo stato del socket
                 this._status = 'closing';
         
-                // Se non è specificato un timeout 
-                if(timeout === null) {
-                    // Chiudo la connessione
-                    await new Promise<void>((resolve) => this.socket.end(() => resolve));
-                    
-                    if(this.status !== 'closed') {
-                        // Sollevo l'evento di chiusura
-                        this.raise('close', { code, reason });
+                // Mi metto in ascolto per attendere il pacchetto di chiusura
+                this.socket.once('data',
+                    async (data) => {
+                        // Controllo se è già scattato il timeout
+                        if(this._status === 'closed')
+                            return;
 
-                        // Aggiorno lo stato
-                        this._status = 'closed';
-                    }
+                        // Controllo se il dato ricevuto è un frame di chiusura (opcode 0x88)
+                        if(data[0] === 0x88) {
+                            // Chiudo la connessione
+                            this.close(code, reason);
 
-                    // Termino la promise
-                    resolve();
-                } else {
-                    // Altrimenti attendo una risposta per conferma della chiusura (opcode 0x8)
-                    let wait: boolean = true;
-
-                    this.socket.once('data',
-                        async (data) => {
-                            // Controllo se è già scattato il timeout
-                            if(!wait)
-                                return;
-
-                            // Controllo se il dato ricevuto è un frame di chiusura (opcode 0x88)
-                            if(data[0] === 0x88) {
-                                // TODO: Ottengo codice di chiusura e ragione e li confronto
-
-
-                                // Aggiorno lo stato
-                                this._status = 'closed';
-
-                                // Chiudo la connessione
-                                await new Promise<void>((resolve) => this.socket.end(() => resolve));
-
-                                // Sollevo l'evento di chiusura
-                                this.raise('close', { code, reason });
-
-                                // Termino la promise
-                                resolve();
-                            } else {
-                                // Altrimenti sollevo un'errore
-                                reject(new Error('Failed to receive valid close frame from server.'));
-                            }
+                            // Termino la promise
+                            resolve();
+                        } else {
+                            // Altrimenti sollevo un'errore
+                            reject(new Error('Failed to receive valid close frame from server.'));
                         }
-                    );
-            
-                    // Imposto il timeout
+                    }
+                );
+
+                // Se è presente un timeout
+                if(timeout > 0) {
                     setTimeout(
                         () => {
-                            // Aggiorno il flag per evitare di disconnettersi dopo il timeout
-                            wait = false;
+                            // Chiudo la connessione
+                            this.close(code, reason);
 
                             // Sollevo un'eccezione
                             reject(new Error('Timeout waiting for close frame acknowledgment.'));
-
-                            // Chiudo il socket
-                            this.socket.end();
                         },
                     timeout);
+                } else {
+                    // Altrimenti chiudo immediatamente la connessione
+                    this.close(code, reason);
+
+                    // Termino la promise
+                    resolve();
                 }
             }
         );
+    }
+
+    /**
+     * Funzione di supporto interna.
+     * Disconnette immediatamente il websocket, senza inviare alcun pacchetto di conferma.
+     * @param code Il codice di stato con il quale chiudere la connessione
+     * @param reason La ragione per il quale la connessione è stata chiusa
+     */
+    private async close(code: number = 1000, reason: string = ''): Promise<void> {
+        // Se il socket è già chiuso
+        if(this._status === 'closed')
+            // Esco dalla funzione
+            return;
+
+        // Aggiorno lo stato
+        this._status = 'closed';
+
+        // Chiudo la connessione
+        await new Promise<void>((resolve) => this.socket.end(() => resolve()));
+
+        // Sollevo l'evento di chiusura
+        this.raise('close', { code, reason });
     }
 
 
@@ -166,9 +172,8 @@ export default class Socket {
                         // Rimuovo la richiesta da pingRequests, in quanto scaduta
                         delete this.pingRequests[id];
 
-                        // Chiudo il socket senza attendere un pacchetto di chiusura
-                        if(!['closing', 'closed'].includes(this.status))
-                            this.disconnect(1000, '', null);
+                        // Chiudo la connessione forzatamente
+                        this.close();
 
                         // Sollevo un'errore all'interno della promise
                         resolve(false);
@@ -319,8 +324,8 @@ export default class Socket {
                             // Sollevo un'errore
                             this.raise('error', new Error('Received a pong, but it doesn\'t match any ping'));
 
-                            // Esco dalla funzione
-                            return;
+                            // Esco dallo switch
+                            break;
                         }
 
                         // Richiamo la funzione di risoluzione del ping
@@ -345,8 +350,8 @@ export default class Socket {
                             // Sollevo un'errore
                             this.raise('error', new Error(`Received emit from client for a reserved event: ${eventName}`));
                             
-                            // Esco dalla funzione
-                            return;
+                            // Esco dallo switch
+                            break;
                         }
                     
 
@@ -411,7 +416,9 @@ export default class Socket {
                                     
                         if(resolve == undefined) {
                             // TODO: Sollevo un errore
-                            return;
+
+                            // Esco dallo switch
+                            break;
                         }
 
                         // Estrapolo il payload
@@ -454,7 +461,7 @@ export default class Socket {
                 }
 
                 // Invio un pacchetto di chiusura con le stesse informazioni e termino la connessione TCP
-                this.disconnect(closeCode, closeReason, null);
+                this.disconnect(closeCode, closeReason, 0);
                 break;
             }
             
@@ -474,9 +481,9 @@ export default class Socket {
      * @param data Il payload
      */
     private async send(type: 'text', data: string): Promise<void>;
-    private async send(type: 'binary', data: Uint8Array): Promise<void>;
-    private async send(type: 'ping' | 'pong', data: Uint8Array): Promise<void>;
-    private async send(type: 'text' | 'binary' | 'ping' | 'pong', data?: string | Uint8Array): Promise<void> {
+    private async send(type: 'binary', data: Buffer): Promise<void>;
+    private async send(type: 'ping' | 'pong', data: Buffer): Promise<void>;
+    private async send(type: 'text' | 'binary' | 'ping' | 'pong', data?: string | Buffer): Promise<void> {
         // Dichiaro le variabili di supporto per il payload e l'opcode per il tipo di messaggio
         let payload: Buffer;
         let opcode: number;
