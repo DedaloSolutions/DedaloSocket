@@ -13,6 +13,8 @@ export default class Socket {
     private requestId: number = 1;
     private pendingRequests: { [id: number]: (data: any) => void } = {};
 
+    public handshake: any;
+
     private handlers: {
         handshake?: Array<(data: any) => boolean>,
         error?: Array<(text: string) => void>,
@@ -279,6 +281,9 @@ export default class Socket {
 
                     // Sollevo l'evento
                     this.raise('handshake', handshakeData);
+
+                    // Salvo l'handshake nell'istanza
+                    this.handshake = handshakeData;
 
                     // Aggiorno lo stato
                     this._status = 'open';
