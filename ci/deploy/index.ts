@@ -5,7 +5,7 @@ import fs from 'fs';
 (
     async () => {
         // Definisco le variabili
-        const REPO_URL = 'https://github.com/DedaloSolutions/WebsocketClient';
+        const REPO_URL = 'https://github.com/DedaloSolutions/DedaloWebsocketClient';
         const BUILD_DIR = path.resolve(__dirname, '..', '..', 'dist');
         const COMMIT_MESSAGE = 'Automated deployment';
 
