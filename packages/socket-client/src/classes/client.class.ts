@@ -2,6 +2,19 @@ import { MESSAGE, RESERVED_EVENTS, concat, decodeData, decodeRequest, decodeResp
 import ProtocolError from '../common/protocol-error';
 import toError from '../common/to-error';
 
+const DEFAULT_CONNECT_TIMEOUT = 10 * 1000; // Tempo massimo per completare la connessione, in ms, se non specificato
+
+export interface ConnectOptions {
+    /** I dati da inviare al server durante l'handshake. Se assente, mantiene l'ultimo valore inserito */
+    handshake?: any;
+
+    /** Dopo quanti ms ritentare la connessione, se cade o non riesce; null per non ritentarla. Se assente, mantiene l'ultimo valore inserito */
+    reconnectTimeout?: number | null;
+
+    /** Tempo massimo per completare la connessione, handshake compreso, in ms. Se assente, mantiene l'ultimo valore inserito; Predefinito: 10 secondi */
+    connectTimeout?: number;
+}
+
 export default class Client {
     private heartbeatInterval: number = (5 * 1000) + 500;  // L'intervallo nel quale il server manda un ping + l'intervallo di trasporto dal client al server
     private heartbeatTimeout?: NodeJS.Timeout;
@@ -14,6 +27,9 @@ export default class Client {
 
     private handshake?: any;
     private waitingForHandshake: boolean = false;
+    private connectTimeout: number = DEFAULT_CONNECT_TIMEOUT;
+    private failed?: (error: Error) => void;                    // Fa fallire la connessione in corso; Non ha effetto se è già completa
+    private opened?: () => void;                                // Termina la connessione in corso, all'arrivo dei dati di handshake del server
 
     private requestId: number = 1;
     private pendingRequests: { [id: number]: (data: any) => void } = {};
@@ -25,10 +41,9 @@ export default class Client {
     /**
      * Connette il WebSocket
      * @param url L'url al quale connettersi. Obbligatorio alla prima connessione.
-     * @param reconnectTimeout Opzionale, indica il periodo di tempo in ms prima di ritentare la connessione. Se non specificato, mantiene l'ultimo valore inserito.
-     * @param handshake Opzionale, le informazioni da inviare all'handshake
+     * @param options Opzionale. Le opzioni della connessione, valide anche per le riconnessioni
      */
-    public async connect(url: string | undefined = this.url, { handshake, reconnectTimeout }: { handshake?: any, reconnectTimeout?: number | null } = {}): Promise<void> {
+    public async connect(url: string | undefined = this.url, { handshake, reconnectTimeout, connectTimeout }: ConnectOptions = {}): Promise<void> {
         return new Promise<void>(
             (resolve, reject) => {
                 // Verifico che il WebSocket non sia già istanziato OPPURE già connesso
@@ -61,6 +76,9 @@ export default class Client {
                 if(handshake !== undefined)
                     this.handshake = handshake;
 
+                // Connect timeout
+                if(connectTimeout !== undefined)
+                    this.connectTimeout = connectTimeout;
 
                 // Annullo la riconnessione in attesa, sostituita da questa connessione
                 this.stopped = false;
@@ -70,27 +88,48 @@ export default class Client {
                 this.waitingForHandshake = true;
 
                 // Inizializzo il WebSocket
-                this.socket = new WebSocket(this.url);
+                const socket = this.socket = new WebSocket(this.url);
 
                 // I messaggi vengono consegnati come ArrayBuffer, leggibili subito e quindi nell'ordine di arrivo
-                this.socket.binaryType = 'arraybuffer';
+                socket.binaryType = 'arraybuffer';
 
-                // Aggiungo i listener
-                this.socket!.onopen = (event: Event) => {
-                    // Sollevo l'evento
-                    this.raise('open', event);
-                }
+                // Se la connessione non viene completata in tempo, la interrompo
+                const timeout = setTimeout(
+                    () => {
+                        this.fail(new ProtocolError(4002, 'Timeout while connecting'));
+                    },
+                this.connectTimeout);
 
-                this.socket!.onerror = (event: Event) => this.raise('error', event);
-                this.socket!.onmessage = (event: MessageEvent) => this.receive(event.data);
-                this.socket!.onclose = (event: CloseEvent) => {
+                this.failed = reject;
+
+                // L'apertura del WebSocket non basta: la connessione è completa quando arrivano i dati di handshake del server
+                let openEvent: Event;
+                socket.onopen = (event: Event) => { openEvent = event; };
+
+                this.opened = () => {
+                    clearTimeout(timeout);
+                    this.waitingForHandshake = false;
+
+                    this.raise('open', openEvent);
+                    resolve();
+                };
+
+                socket.onmessage = (event: MessageEvent) => this.receive(event.data);
+
+                socket.onerror = (event: Event) => {
+                    this.raise('error', event);
+                    reject(event);
+                };
+
+                socket.onclose = (event: CloseEvent) => {
                     // Il WebSocket non è più utilizzabile
                     this.socket = undefined;
 
-                    // Se è presente un timeout per l'heartbeat
-                    if(this.heartbeatTimeout != undefined)
-                        // Lo rimuovo
-                        clearTimeout(this.heartbeatTimeout);
+                    clearTimeout(timeout);
+                    clearTimeout(this.heartbeatTimeout);
+
+                    // Se la connessione non era ancora completa, connect fallisce; Altrimenti questa chiamata non ha effetto
+                    reject(new Error(`The connection was closed before the end of the handshake (${event.code}${event.reason === '' ? '' : `: ${event.reason}`})`));
 
                     // Se è presente un timeout di riconnessione e la disconnessione non è stata richiesta dall'utente
                     if(this.reconnectTimeout != undefined && !this.stopped)
@@ -99,12 +138,7 @@ export default class Client {
 
                     // Sollevo l'evento
                     this.raise('close', event);
-                }
-
-
-                // Termino la promise alla connessione effettuata o fallita
-                this.socket.addEventListener('open', () => resolve(), { once: true });
-                this.socket.addEventListener('error', (event) => reject(event), { once: true });
+                };
             }
         )
     }
@@ -281,8 +315,10 @@ export default class Client {
     private fail(error: Error): void {
         this.raise('error', error);
 
-        if(error instanceof ProtocolError)
+        if(error instanceof ProtocolError) {
+            this.failed?.(error);
             this.socket?.close(error.code, error.message);
+        }
     }
 
     /**
@@ -300,14 +336,19 @@ export default class Client {
         // Se non ho ancora ricevuto le informazioni sull'handshake
         if(this.waitingForHandshake) {
             // Ottengo la frequenza con il quale il server invia i ping
-            const { pingInterval } = decodeData(message) as { pingInterval: number };
+            const pingInterval = decodeData(message)?.pingInterval;
+
+            if(typeof pingInterval !== 'number')
+                throw new ProtocolError(4002, 'Invalid handshake');
+
             this.heartbeatInterval = pingInterval + 500; // Aggiungo 500ms per la latenza
 
             // Invio le informazioni di autenticazione, se presenti
             this.socket!.send(encodeData(this.handshake ?? null));
 
-            // Aggiorno il flag
-            this.waitingForHandshake = false;
+            // La connessione è completa: da ora verifico che arrivino i ping del server
+            this.opened!();
+            this.checkHeartbeat();
 
             // Esco dalla funzione
             return;

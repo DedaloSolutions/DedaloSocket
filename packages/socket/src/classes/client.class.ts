@@ -3,6 +3,7 @@ import net from 'net';
 import tls from 'tls';
 import Connection, { DEFAULT_MAX_PAYLOAD } from '../common/connection.class';
 import { MESSAGE } from '../common/message';
+import ProtocolError from '../common/protocol-error';
 
 const MAX_RESPONSE_LENGTH = 16 * 1024; // Dimensione massima della risposta HTTP all'handshake, in byte
 const DEFAULT_CONNECT_TIMEOUT = 10 * 1000; // Tempo massimo per completare la connessione, in ms, se non specificato
@@ -33,6 +34,7 @@ export default class Client extends Connection {
     private reconnectTimer?: NodeJS.Timeout;        // La riconnessione in attesa
     private stopped: boolean = false;               // Indica se l'utente ha chiesto la disconnessione
     private abort?: (error: Error) => void;         // Interrompe la connessione in corso
+    private opened?: () => void;                    // Termina la connessione in corso, all'arrivo dei dati di handshake del server
 
 
     constructor() {
@@ -81,9 +83,6 @@ export default class Client extends Connection {
 
                 throw exception;
             }
-
-            // Invio le informazioni di handshake
-            this.sendHandshake(this.handshake ?? null);
         } catch (exception) {
             // Sollevo l'evento
             this.raise('error', exception as Error);
@@ -194,13 +193,19 @@ export default class Client extends Connection {
         if(response.headers['sec-websocket-accept'] !== expectedKey)
             throw new Error('The sec-websocket-accept header isn\'t valid');
 
-        // Inizializzo il socket
+        // Inizializzo il socket e invio le informazioni di handshake
         this.attach(connection);
+        this.sendHandshake(this.handshake ?? null);
+
+        // La connessione è completa solo quando arrivano i dati di handshake del server
+        const opened = new Promise<void>((resolve) => { this.opened = resolve; });
 
         // Se sono disponibili altri dati dopo il termine dell'handshake
         if(response.rest.length > 0)
             // Richiamo la funzione per gestire i messaggi
             this.receive(response.rest);
+
+        await opened;
     }
 
     /**
@@ -262,6 +267,13 @@ export default class Client extends Connection {
 
         clearTimeout(this.heartbeatTimeout);
 
+        // Se la connessione non è ancora completa è connect a fallire e a gestire la riconnessione
+        if(this.abort != undefined) {
+            this._status = 'closed';
+            this.abort(new Error(`The connection was closed before the end of the handshake (${code}${reason === '' ? '' : `: ${reason}`})`));
+            return;
+        }
+
         // Chiudo la connessione
         super.close(code, reason);
 
@@ -317,7 +329,10 @@ export default class Client extends Connection {
      * Completa la connessione con i dati di handshake del server
      * @param data I dati inviati dal server
      */
-    protected receiveHandshake(data: { pingInterval: number }): void {
+    protected receiveHandshake(data: any): void {
+        if(typeof data?.pingInterval !== 'number')
+            throw new ProtocolError(1002, 'Invalid handshake');
+
         // Ottengo la frequenza con il quale il server invia i ping
         this.heartbeatInterval = data.pingInterval + 500; // Aggiungo 500ms per la latenza
 
@@ -326,6 +341,9 @@ export default class Client extends Connection {
 
         // Richiamo la funzione per verificare la stabilità della connessione
         this.checkHeartbeat();
+
+        // Termino la connessione in corso
+        this.opened?.();
     }
 
     /**

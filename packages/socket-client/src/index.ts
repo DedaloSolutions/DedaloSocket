@@ -1,5 +1,9 @@
-import Client from "./classes/client.class";
+import Client, { ConnectOptions } from "./classes/client.class";
 
 export {
     Client
-}
+};
+
+export type {
+    ConnectOptions
+};

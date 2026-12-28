@@ -32,21 +32,6 @@ void (
                 }
             )
 
-            // Attendo che finisca l'handshake
-            await new Promise<void>(
-                (resolve) => {
-                    const interval = setInterval(
-                        () => {
-                            if(client.status !== 'open')
-                                return;
-
-                            clearInterval(interval);
-                            resolve();
-                        },
-                    100);
-                }
-            )
-
             // Sollevo un'evento "echo"
             console.log('[Client] Emitted event "echo" with', { from: 'Client' });
 

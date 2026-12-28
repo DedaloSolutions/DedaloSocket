@@ -27,9 +27,6 @@ const run = async () => {
         const client = new Client();
         await client.connect('ws://127.0.0.1:' + http.address().port, { handshake: { token: 1 } });
 
-        while(client.status !== 'open')
-            await new Promise((resolve) => setTimeout(resolve, 5));
-
         const response = await new Promise((resolve) => client.emit('echo', { value: 'è' }, resolve));
 
         if(response?.value !== 'è')
