@@ -17,12 +17,7 @@ export default class Socket extends Connection {
     constructor(socket: internal.Duplex) {
         super(false);
 
-        this.socket = socket;
-        this._status = 'handshake';
-
-        // Aggiungo gli eventi al socket
-        socket.on('data', (data) => this.receive(data));
-        socket.on('error', (err) => this.raise('error', err));
+        this.attach(socket);
 
         // Invio le informazioni di handshake
         this.sendHandshake({ pingInterval: this.pingInterval });

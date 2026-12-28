@@ -1,4 +1,5 @@
 import { OPCODE, applyMask, decodeFrame, encodeFrame } from '../../src/common/frame';
+import FrameReader from '../../src/common/frame-reader.class';
 
 describe('Scrittura dei frame',
     () => {
@@ -64,8 +65,43 @@ describe('Lettura dei frame',
                 const encoded = encodeFrame(OPCODE.BINARY, payload, true);
                 const frame = decodeFrame(Buffer.concat([encoded, Buffer.from('altro')]));
 
-                expect(frame.size).toBe(encoded.length);
-                expect(frame.payload.equals(payload)).toBe(true);
+                expect(frame!.size).toBe(encoded.length);
+                expect(frame!.payload.equals(payload)).toBe(true);
+            }
+        );
+    }
+);
+
+describe('FrameReader',
+    () => {
+        const PAYLOADS = [0, 125, 126, 65535, 65536].map((length) => Buffer.alloc(length, 'dedalo'));
+
+        test.each([1, 2, 7, 1000, 100000, 1000000])('Ricompone i frame ricevuti %i byte alla volta',
+            (size) => {
+                const reader = new FrameReader();
+                const data = Buffer.concat(PAYLOADS.map((payload, i) => encodeFrame(OPCODE.BINARY, payload, i % 2 === 0)));
+                const payloads: Buffer[] = [];
+
+                for(let i = 0; i < data.length; i += size) {
+                    reader.push(data.subarray(i, i + size));
+
+                    for(let frame = reader.next(); frame !== null; frame = reader.next())
+                        payloads.push(frame.payload);
+                }
+
+                expect(payloads.length).toBe(PAYLOADS.length);
+                expect(payloads.every((payload, i) => payload.equals(PAYLOADS[i]))).toBe(true);
+            }
+        );
+
+        test('Il payload estratto non cambia quando arrivano altri dati',
+            () => {
+                const reader = new FrameReader();
+                reader.push(encodeFrame(OPCODE.BINARY, Buffer.from('primo')));
+                const frame = reader.next();
+                reader.push(encodeFrame(OPCODE.BINARY, Buffer.from('altro')));
+
+                expect(frame!.payload.toString()).toBe('primo');
             }
         );
     }

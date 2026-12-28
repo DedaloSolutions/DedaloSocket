@@ -9,7 +9,11 @@ export default class Server {
     listen(server: ServerHTTP) {
         // Aggiungo l'evento di upgrade, per l'handshake standard tra WebSocket
         server.on('upgrade',
-            (req, socket) => {
+            (req, socket, head) => {
+                // Se insieme alla richiesta sono arrivati altri dati, li rimetto in coda per farli leggere al client
+                if(head.length > 0)
+                    socket.unshift(head);
+
                 // Creo un client e genero un uuid identificativo
                 const client = Socket.fromUpgradeRequest(req, socket);
                 const uuid = crypto.randomUUID();

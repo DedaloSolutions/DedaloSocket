@@ -30,9 +30,6 @@ const run = async () => {
         while(client.status !== 'open')
             await new Promise((resolve) => setTimeout(resolve, 5));
 
-        // TODO: i messaggi arrivati insieme all'handshake vengono persi
-        await new Promise((resolve) => setTimeout(resolve, 100));
-
         const response = await new Promise((resolve) => client.emit('echo', { value: 'è' }, resolve));
 
         if(response?.value !== 'è')

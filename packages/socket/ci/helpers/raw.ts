@@ -182,7 +182,7 @@ export function upgradeRequest(headers: { [name: string]: string | undefined } =
 /**
  * Apre una connessione TCP verso il server e invia la richiesta di upgrade
  */
-export async function connectRaw(port: number, request: string = upgradeRequest()): Promise<RawPeer> {
+export async function connectRaw(port: number, request: string | Buffer = upgradeRequest()): Promise<RawPeer> {
     const socket = net.connect(port, '127.0.0.1');
     const peer = new RawPeer(socket, true);
 

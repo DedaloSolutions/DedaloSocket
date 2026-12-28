@@ -4,6 +4,8 @@ import tls from 'tls';
 import Connection from '../common/connection.class';
 import { MESSAGE } from '../common/message';
 
+const MAX_RESPONSE_LENGTH = 16 * 1024; // Dimensione massima della risposta HTTP all'handshake, in byte
+
 export default class Client extends Connection {
     private heartbeatInterval: number = (10 * 1000) + 500;  // L'intervallo nel quale il server manda un ping + l'intervallo di trasporto dal client al server
     private heartbeatTimeout?: NodeJS.Timeout;
@@ -97,76 +99,27 @@ export default class Client extends Connection {
 
             connection.write(headers.join('\r\n') + '\r\n\r\n');
 
-            // Creo una promise wrapper per rimanere in ascolto per la risposta dell'handshake
-            await new Promise<void>(
-                (resolve, reject) => {
-                    // Attendo la risposta all'handshake
-                    connection.once('data',
-                        (data: Buffer) => {
-                            // Estrapolo la lunghezza dell'handshake, secondo il protocollo HTTP
-                            const handshakeLength = data.indexOf('\r\n\r\n') + 4;
+            // Attendo la risposta all'handshake
+            const response = await this.readUpgradeResponse(connection);
 
-                            // Estrapolo l'handshake come stringa
-                            const handshake = data.subarray(0, handshakeLength).toString();
+            // Verifico che la request line indichi la comprensione dell'handshake
+            if(response.requestLine !== 'HTTP/1.1 101 Switching Protocols')
+                throw new Error('The request line of the handshake isn\'t valid');
 
-                            // Ottengo request line e headers della risposta
-                            const [ requestLine, ...rawHeaders ] = handshake.split('\r\n');
-                            const headers = rawHeaders.reduce(
-                                (acc, header) => {
-                                    // Ignoro l'ultima riga vuota
-                                    if(header.length === 0)
-                                        return acc;
+            // Verifico che la chiave inviata alla richiesta sia conforme ai protocolli
+            if(response.headers['sec-websocket-accept'] !== expectedKey)
+                throw new Error('The sec-websocket-key isn\'t valid');
 
-                                    // Estrapolo nome e valore dell'header
-                                    const [ name, value ] = header.split(': ');
+            // Inizializzo il socket
+            this.attach(connection);
 
-                                    // Aggiungo l'header all'oggetto
-                                    acc[name.trim().toLowerCase()] = value.trim();
+            // Se sono disponibili altri dati dopo il termine dell'handshake
+            if(response.rest.length > 0)
+                // Richiamo la funzione per gestire i messaggi
+                this.receive(response.rest);
 
-                                    // Restituisco l'oggetto
-                                    return acc;
-                                },
-                            {} as Record<string, string>);
-
-
-                            try {
-                                // Verifico che la request line indichi la comprensione dell'handshake
-                                if(requestLine !== 'HTTP/1.1 101 Switching Protocols')
-                                    throw new Error('The request line of the handshake isn\'t valid');
-
-                                // Verifico che la chiave inviata alla richiesta sia conforme ai protocolli
-                                if(headers['sec-websocket-accept'] !== expectedKey)
-                                    throw new Error('The sec-websocket-key isn\'t valid');
-
-
-                                // Inizializzo il socket
-                                this.socket = connection;
-
-                                // Aggiungo gli eventi al socket
-                                connection.on('data', (data) => this.receive(data));
-                                connection.on('error', (err) => this.raise('error', err));
-
-                                // Aggiorno lo stato
-                                this._status = 'handshake';
-
-                                // Se sono disponibili altri dati dopo il termine dell'handshake
-                                if(data.length > handshakeLength)
-                                    // Richiamo la funzione per gestire i messaggi
-                                    this.receive(data.subarray(handshakeLength));
-
-                                // Invio le informazioni di handshake
-                                this.sendHandshake(this.handshake ?? null);
-
-                                // Termino la promise
-                                resolve();
-                            } catch (exception) {
-                                // Sollevo l'errore nella promise
-                                reject(exception);
-                            }
-                        }
-                    );
-                }
-            );
+            // Invio le informazioni di handshake
+            this.sendHandshake(this.handshake ?? null);
         } catch (exception) {
             // Sollevo l'evento
             this.raise('error', exception as Error);
@@ -199,6 +152,51 @@ export default class Client extends Connection {
             // Sollevo l'errore nella promise
             throw exception;
         }
+    }
+
+    /**
+     * Funzione di supporto interna
+     * Attende e legge la risposta HTTP alla richiesta di upgrade
+     * @param connection Il socket TCP
+     * @returns La prima riga, gli header con i nomi in minuscolo e i dati arrivati dopo la risposta
+     */
+    private readUpgradeResponse(connection: net.Socket): Promise<{ requestLine: string, headers: Record<string, string>, rest: Buffer }> {
+        return new Promise(
+            (resolve, reject) => {
+                let data = Buffer.alloc(0);
+
+                const receive = (chunk: Buffer) => {
+                    data = Buffer.concat([data, chunk]);
+
+                    // Una riga vuota indica il termine della risposta
+                    const length = data.indexOf('\r\n\r\n');
+
+                    if(length === -1) {
+                        if(data.length > MAX_RESPONSE_LENGTH) {
+                            connection.off('data', receive);
+                            reject(new Error('The response to the handshake is too long'));
+                        }
+
+                        return;
+                    }
+
+                    connection.off('data', receive);
+
+                    // Ottengo request line e headers della risposta
+                    const [requestLine, ...rawHeaders] = data.subarray(0, length).toString().split('\r\n');
+                    const headers: Record<string, string> = {};
+
+                    for(const header of rawHeaders) {
+                        const separator = header.indexOf(':');
+                        headers[header.slice(0, separator).trim().toLowerCase()] = header.slice(separator + 1).trim();
+                    }
+
+                    resolve({ requestLine, headers, rest: data.subarray(length + 4) });
+                };
+
+                connection.on('data', receive);
+            }
+        );
     }
 
     /**

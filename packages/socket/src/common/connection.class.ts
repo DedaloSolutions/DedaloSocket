@@ -1,5 +1,6 @@
 import { Duplex } from 'stream';
-import { OPCODE, decodeFrame, encodeFrame } from './frame';
+import { Frame, OPCODE, encodeFrame } from './frame';
+import FrameReader from './frame-reader.class';
 import { MESSAGE, RESERVED_EVENTS, decodeData, decodeRequest, decodeResponse, encodeData, encodeFailure, encodeRequest, encodeResponse } from './message';
 import ProtocolError from './protocol-error';
 import toError from './to-error';
@@ -13,6 +14,7 @@ export type Status = 'connecting' | 'handshake' | 'open' | 'closing' | 'closed';
 export default abstract class Connection {
     protected _status: Status = 'closed';
     protected socket?: Duplex;
+    private reader: FrameReader = new FrameReader();
 
     private requestId: number = 1;
     private pendingRequests: { [id: number]: (data: any) => void } = {};
@@ -144,11 +146,46 @@ export default abstract class Connection {
 
     /**
      * Funzione di supporto interna
-     * Decodifica i dati in arrivo secondo il protocollo websocket
-     * @param rawData I dati in arrivo dal websocket
+     * Associa un socket TCP, sul quale l'handshake HTTP è già avvenuto, e si mette in ascolto dei suoi eventi
+     * @param socket Il socket TCP
      */
-    protected receive(rawData: Buffer): void {
-        this.receiveFrame(rawData).catch((error) => this.fail(error));
+    protected attach(socket: Duplex): void {
+        this.socket = socket;
+        this.reader = new FrameReader();
+        this._status = 'handshake';
+
+        socket.on('data', (data) => this.receive(data));
+        socket.on('error', (error) => this.raise('error', error));
+    }
+
+    /**
+     * Funzione di supporto interna
+     * Ricompone i frame a partire dai dati in arrivo e li gestisce
+     * @param data I dati in arrivo dal socket TCP
+     */
+    protected receive(data: Buffer): void {
+        this.reader.push(data);
+        this.receiveFrames().catch((error) => this.fail(error));
+    }
+
+    /**
+     * Funzione di supporto interna
+     * Gestisce tutti i frame disponibili; Un errore in uno di essi non impedisce la lettura dei successivi
+     */
+    private async receiveFrames(): Promise<void> {
+        // Dopo la chiusura i dati vengono ignorati
+        while(this._status !== 'closed') {
+            const frame = this.reader.next();
+
+            if(frame === null)
+                return;
+
+            try {
+                await this.receiveFrame(frame);
+            } catch (error) {
+                this.fail(error as Error);
+            }
+        }
     }
 
     /**
@@ -166,18 +203,10 @@ export default abstract class Connection {
 
     /**
      * Funzione di supporto interna
-     * Gestisce il primo frame contenuto nei dati e, se presenti, i successivi
-     * @param rawData I dati in arrivo dal websocket
+     * Gestisce un frame
+     * @param frame Il frame ricevuto
      */
-    private async receiveFrame(rawData: Buffer): Promise<void> {
-        // Verifico che il socket sia aperto
-        if(this._status === 'closed')
-            // Ignoro il pacchetto
-            return;
-
-        // Leggo il primo frame disponibile
-        const { opcode, payload, size } = decodeFrame(rawData);
-
+    private async receiveFrame({ opcode, payload }: Frame): Promise<void> {
         // Gestione dei frame in base all'opcode
         switch(opcode) {
             case OPCODE.TEXT:
@@ -221,11 +250,6 @@ export default abstract class Connection {
             default:
                 this.raise('error', new Error(`Received message with unsupported opcode: ${opcode}`));
         }
-
-        // Se sono disponibili ulteriori dati nel buffer in arrivo
-        if(rawData.length > size)
-            // Richiamo la funzione in modo ricorsivo, ignorando il buffer che è già stato gestito in questa chiamata
-            this.receive(rawData.subarray(size));
     }
 
     /**

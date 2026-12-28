@@ -75,8 +75,12 @@ export function encodeFrame(opcode: number, payload: Buffer, masked: boolean = f
 /**
  * Legge il frame websocket che si trova all'inizio di un buffer
  * @param data I dati in arrivo
+ * @returns Il frame, con una copia del payload, o null se i dati non lo contengono per intero
  */
-export function decodeFrame(data: Buffer): Frame {
+export function decodeFrame(data: Buffer): Frame | null {
+    if(data.length < 2)
+        return null;
+
     // Il primo byte contiene il bit di FIN e l'opcode
     const fin = (data[0] & 0x80) !== 0;
     const opcode = data[0] & 0x0F;
@@ -85,6 +89,12 @@ export function decodeFrame(data: Buffer): Frame {
     const masked = (data[1] & 0x80) !== 0;
     let payloadLength = data[1] & 0x7F;
     let offset = 2;
+
+    // Verifico che l'header sia completo
+    const headerLength = 2 + (payloadLength === 126 ? 2 : payloadLength === 127 ? 8 : 0) + (masked ? 4 : 0);
+
+    if(data.length < headerLength)
+        return null;
 
     // Determino la lunghezza effettiva del payload
     if(payloadLength === 126) {
@@ -101,8 +111,14 @@ export function decodeFrame(data: Buffer): Frame {
     if(mask != undefined)
         offset += 4;
 
-    // Estraggo il payload e rimuovo la maschera
-    const payload = data.subarray(offset, offset + payloadLength);
+    const size = offset + payloadLength;
 
-    return { fin, opcode, masked, payload: mask != undefined ? applyMask(payload, mask) : payload, size: offset + payloadLength };
+    // Verifico che il payload sia completo
+    if(data.length < size)
+        return null;
+
+    // Estraggo il payload e rimuovo la maschera
+    const payload = data.subarray(offset, size);
+
+    return { fin, opcode, masked, payload: mask != undefined ? applyMask(payload, mask) : Buffer.from(payload), size };
 }
