@@ -47,7 +47,7 @@ Nei primi due casi un client remoto può terminare il processo del server.
 - [ ] **[L]** Il timer di `disconnect()` non viene annullato dopo la chiusura
 - [ ] **[L]** La ragione di chiusura non è limitata a 123 byte
 - [ ] **[L]** `pendingRequests` non viene svuotato dopo la risposta: una risposta doppia richiama due volte il callback
-- [ ] **[L]** Il pong del Client Node contiene byte superflui (`5 + data.length`)
+- [x] **[L]** Il pong del Client Node contiene byte superflui (`5 + data.length`)
 - [ ] **[L]** Manca un modo per rifiutare una connessione in base a `Origin` o ai dati di handshake: il valore restituito dagli handler di `handshake` è ignorato
 
 ## 4. Build e strumenti

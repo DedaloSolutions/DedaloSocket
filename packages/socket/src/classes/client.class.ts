@@ -2,7 +2,6 @@ import crypto from 'crypto';
 import net from 'net';
 import tls from 'tls';
 import Connection, { DEFAULT_MAX_PAYLOAD } from '../common/connection.class';
-import { MESSAGE } from '../common/message';
 import ProtocolError from '../common/protocol-error';
 
 const MAX_RESPONSE_LENGTH = 16 * 1024; // Dimensione massima della risposta HTTP all'handshake, in byte
@@ -352,13 +351,7 @@ export default class Client extends Connection {
      * @param payload Il contenuto del ping
      */
     protected receivePing(payload: Buffer): void {
-        // Costruisco un frame di risposta
-        const frame = Buffer.alloc(5 + 1 + payload.length);
-        frame.writeUInt8(MESSAGE.PONG, 0);
-        payload.copy(frame, 1);
-
-        // Invio il payload
-        this.post(frame);
+        super.receivePing(payload);
 
         // Richiamo la funzione per verificare la stabilità della connessione
         this.checkHeartbeat();
