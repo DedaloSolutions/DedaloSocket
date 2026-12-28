@@ -15,6 +15,20 @@ export interface SocketOptions {
 
 const DEFAULT_HANDSHAKE_TIMEOUT = 10 * 1000;
 
+/**
+ * Rifiuta una richiesta di upgrade con una risposta HTTP
+ * @param socket Il socket della richiesta
+ * @param status Codice e descrizione della risposta
+ * @param headers Opzionale. Gli header da aggiungere alla risposta
+ */
+function reject(socket: internal.Duplex, status: string, headers: string[] = []): null {
+    // Senza un ascoltatore, un errore del socket terminerebbe il processo
+    socket.on('error', () => {});
+    socket.end([`HTTP/1.1 ${status}`, 'Connection: close', 'Content-Length: 0', ...headers, '', ''].join('\r\n'));
+
+    return null;
+}
+
 export default class Socket extends Connection {
     private readonly pingInterval: number = 5 * 1000;  // Ogni quanto inviare un segnale di ping, in ms, dall'ultimo messaggio ricevuto
     private readonly pingTimeout: number = 2 * 1000;   // Quanto attendere per una risposta pong, in ms; Dev'essere minore del pingInterval
@@ -159,20 +173,23 @@ export default class Socket extends Connection {
      * @returns L'istanza di websocket o null, se la richiesta non è valida
      */
     public static fromUpgradeRequest(req: IncomingMessage, socket: internal.Duplex, options?: SocketOptions): Socket | null {
-        // Estrapolo la chiave generata casualmente dal client
         const key = req.headers['sec-websocket-key'];
 
-        // Se la chiave non è presente
-        if(key == undefined) {
-            // Distruggo il socket
-            socket.destroy();
+        // Verifico che la richiesta rispetti la RFC 6455
+        if(req.method !== 'GET')
+            return reject(socket, '405 Method Not Allowed', ['Allow: GET']);
 
-            // Esco dalla funzione
-            return null;
-        }
+        if(req.headers.upgrade?.toLowerCase() !== 'websocket' || !/(^|,)\s*upgrade\s*(,|$)/i.test(req.headers.connection ?? ''))
+            return reject(socket, '400 Bad Request');
 
+        if(req.headers['sec-websocket-version'] !== '13')
+            return reject(socket, '426 Upgrade Required', ['Sec-WebSocket-Version: 13']);
 
-        // Altrimenti invio l'handshake: genero l'hash di risposta
+        // La chiave è composta da 16 byte casuali in base64
+        if(key == undefined || !/^[A-Za-z0-9+/]{22}==$/.test(key))
+            return reject(socket, '400 Bad Request');
+
+        // Invio l'handshake: genero l'hash di risposta
         const acceptKey = crypto.createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
 
         // Invio gli headers per il completamento degli handshake

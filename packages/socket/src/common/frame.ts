@@ -13,6 +13,8 @@ export const OPCODE = {
     PONG: 0xA
 } as const;
 
+const SUPPORTED_OPCODES: number[] = Object.values(OPCODE);
+
 /**
  * Indica se è un frame di controllo (chiusura, ping o pong), che può arrivare anche tra i frammenti di un messaggio
  */
@@ -77,9 +79,10 @@ export function encodeFrame(opcode: number, payload: Buffer, masked: boolean = f
  * Legge il frame websocket che si trova all'inizio di un buffer
  * @param data I dati in arrivo
  * @param maxPayload La dimensione massima del payload, in byte; Non riguarda i frame di controllo, che hanno un limite proprio
+ * @param expectMask Se i frame devono essere mascherati, come quelli dei client, o non devono esserlo, come quelli dei server; Se assente non viene controllato
  * @returns Il frame, con una copia del payload, o null se i dati non lo contengono per intero
  */
-export function decodeFrame(data: Buffer, maxPayload: number = Infinity): Frame | null {
+export function decodeFrame(data: Buffer, maxPayload: number = Infinity, expectMask?: boolean): Frame | null {
     if(data.length < 2)
         return null;
 
@@ -91,6 +94,16 @@ export function decodeFrame(data: Buffer, maxPayload: number = Infinity): Frame 
     const masked = (data[1] & 0x80) !== 0;
     let payloadLength = data[1] & 0x7F;
     let offset = 2;
+
+    // I bit riservati sono usati solo dalle estensioni, che non sono supportate
+    if((data[0] & 0x70) !== 0)
+        throw new ProtocolError(1002, 'Unexpected reserved bits');
+
+    if(!SUPPORTED_OPCODES.includes(opcode))
+        throw new ProtocolError(1002, 'Unknown opcode');
+
+    if(expectMask !== undefined && masked !== expectMask)
+        throw new ProtocolError(1002, expectMask ? 'Frames must be masked' : 'Frames must not be masked');
 
     // Verifico che l'header sia completo
     const headerLength = 2 + (payloadLength === 126 ? 2 : payloadLength === 127 ? 8 : 0) + (masked ? 4 : 0);

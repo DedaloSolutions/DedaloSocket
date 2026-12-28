@@ -157,7 +157,7 @@ export default abstract class Connection {
      */
     protected attach(socket: Duplex): void {
         this.socket = socket;
-        this.reader = new FrameReader(this.maxPayload);
+        this.reader = new FrameReader(this.maxPayload, !this.masked);
         this._status = 'handshake';
 
         // Dopo una riconnessione gli eventi del vecchio socket non riguardano più questa istanza
@@ -266,9 +266,6 @@ export default abstract class Connection {
                 this.shutdown(code, reason, 0).catch((error) => this.fail(error));
                 break;
             }
-
-            default:
-                this.raise('error', new Error(`Received message with unsupported opcode: ${opcode}`));
         }
     }
 

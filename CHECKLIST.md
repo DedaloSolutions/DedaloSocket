@@ -40,7 +40,7 @@ Nei primi due casi un client remoto può terminare il processo del server.
 
 ## 3. Conformità al protocollo e bug minori
 
-- [ ] **[L]** Il server non verifica metodo, `Upgrade`, `Connection` e `Sec-WebSocket-Version`, e accetta frame non mascherati
+- [x] **[L]** Il server non verifica metodo, `Upgrade`, `Connection` e `Sec-WebSocket-Version`, e accetta frame non mascherati
 - [x] **[L]** Il frame di chiusura del Client Node non è mascherato, come invece richiede la RFC 6455
 - [x] **[L]** L'header `Host` del Client Node non contiene la porta
 - [x] **[L]** `disconnect()` guarda solo il primo dato ricevuto: se è un altro messaggio, la promise fallisce

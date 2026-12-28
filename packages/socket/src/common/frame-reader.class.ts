@@ -16,8 +16,9 @@ export default class FrameReader {
 
     /**
      * @param maxPayload La dimensione massima di un messaggio, in byte
+     * @param expectMask Se i frame ricevuti devono essere mascherati
      */
-    constructor(private readonly maxPayload: number) {}
+    constructor(private readonly maxPayload: number, private readonly expectMask?: boolean) {}
 
     /**
      * Aggiunge i dati appena ricevuti
@@ -34,7 +35,7 @@ export default class FrameReader {
     public next(): Pick<Frame, 'opcode' | 'payload'> | null {
         for(;;) {
             // Il limite vale per l'intero messaggio, quindi tolgo ciò che è già stato ricevuto
-            const frame = decodeFrame(this.queue.pending, this.maxPayload - this.fragments.pending.length);
+            const frame = decodeFrame(this.queue.pending, this.maxPayload - this.fragments.pending.length, this.expectMask);
 
             if(frame === null)
                 return null;
