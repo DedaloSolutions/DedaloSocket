@@ -538,7 +538,7 @@ export default class Socket {
         return new Promise<void>(
             async (resolve, reject) => {
                 // Scrivo il buffer, verificando se il buffer è troppo grosso e il socket sta "drain-ando"
-                const isDraining = this.socket.write(frame, undefined,
+                const isDraining = this.socket.write(frame,
                     (err) => {
                         // Se nessun errore è presente
                         if(err == undefined)
