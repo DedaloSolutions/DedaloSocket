@@ -114,6 +114,7 @@ export default class Client extends Connection {
      */
     public async disconnect(code: number = 1000, reason: string = '', timeout: number = 5000): Promise<void> {
         // Una chiusura volontaria non deve causare una riconnessione
+        const wasStopped = this.stopped;
         this.stopped = true;
 
         if(this.cancelReconnect())
@@ -122,7 +123,15 @@ export default class Client extends Connection {
         if(this.abort != undefined)
             return this.abort(new Error('The connection was closed by disconnect'));
 
-        return super.disconnect(code, reason, timeout);
+        try {
+            await super.disconnect(code, reason, timeout);
+        } catch (error) {
+            // Se il codice o la ragione non sono validi la connessione è rimasta aperta
+            if(this.status === 'open')
+                this.stopped = wasStopped;
+
+            throw error;
+        }
     }
 
     /**

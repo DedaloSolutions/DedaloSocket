@@ -45,7 +45,7 @@ Nei primi due casi un client remoto può terminare il processo del server.
 - [x] **[L]** L'header `Host` del Client Node non contiene la porta
 - [x] **[L]** `disconnect()` guarda solo il primo dato ricevuto: se è un altro messaggio, la promise fallisce
 - [x] **[L]** Il timer di `disconnect()` non viene annullato dopo la chiusura
-- [ ] **[L]** La ragione di chiusura non è limitata a 123 byte
+- [x] **[L]** La ragione di chiusura non è limitata a 123 byte
 - [ ] **[L]** `pendingRequests` non viene svuotato dopo la risposta: una risposta doppia richiama due volte il callback
 - [x] **[L]** Il pong del Client Node contiene byte superflui (`5 + data.length`)
 - [ ] **[L]** Manca un modo per rifiutare una connessione in base a `Origin` o ai dati di handshake: il valore restituito dagli handler di `handshake` è ignorato

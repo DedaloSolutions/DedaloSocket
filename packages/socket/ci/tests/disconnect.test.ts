@@ -1,6 +1,6 @@
 import { Client } from '../../src';
 import { request } from '../helpers/messages';
-import { openRaw, sleep, within } from '../helpers/raw';
+import { openRaw, sleep, startRawServer, until, within } from '../helpers/raw';
 import { trackRejections } from '../helpers/rejections';
 import { startServer } from '../helpers/server';
 
@@ -106,3 +106,50 @@ describe('Chiusura della connessione',
     }
 );
 
+describe('Codice e ragione della chiusura',
+    () => {
+        let raw: Awaited<ReturnType<typeof startRawServer>>;
+        let client: Client;
+
+        trackRejections();
+
+        beforeEach(
+            async () => {
+                raw = await startRawServer((peer) => { peer.send('{"pingInterval":5000}'); });
+                client = new Client();
+                await client.connect(raw.url);
+            }
+        );
+
+        afterEach(async () => { await raw.stop(); });
+
+        test('La ragione può occupare al massimo 123 byte',
+            async () => {
+                await expect(client.disconnect(1000, 'è'.repeat(62), 0)).rejects.toThrow('123 bytes');
+                expect(client.status).toBe('open');
+
+                await client.disconnect(1000, 'x'.repeat(123), 0);
+                expect(await raw.peers[0].nextClose()).toMatchObject({ code: 1000, reason: 'x'.repeat(123) });
+            }
+        );
+
+        test.each([0, 999, 1005, 1006, 1015, 2999, 5000, 70000, 1000.5])('Il codice %d non può essere inviato',
+            async (code) => {
+                await expect(within(client.disconnect(code, '', 0), 'in attesa di disconnect', 300)).rejects.toThrow('close code');
+                expect(client.status).toBe('open');
+            }
+        );
+
+        test.each([
+            ['un codice troncato', Buffer.from([3]), 1002],
+            ['un codice non valido', Buffer.from([3, 237]), 1002],
+            ['una ragione che non è UTF-8', Buffer.from([3, 232, 0xff]), 1007]
+        ])('Un frame di chiusura con %s riceve una risposta di errore',
+            async (_, payload, code) => {
+                raw.peers[0].send(payload, { opcode: 8 });
+                expect((await raw.peers[0].nextClose()).code).toBe(code);
+                await until(() => client.status === 'closed', 'in attesa della chiusura');
+            }
+        );
+    }
+);

@@ -1,4 +1,5 @@
 import { Duplex } from 'stream';
+import { decodeClose, encodeClose } from './close-frame';
 import { Frame, OPCODE, encodeFrame } from './frame';
 import FrameReader from './frame-reader.class';
 import { MAX_ID, MESSAGE, RESERVED_EVENTS, decodeData, decodeRequest, decodeResponse, encodeData, encodeFailure, encodeRequest, encodeResponse } from './message';
@@ -65,7 +66,7 @@ export default abstract class Connection {
     /**
      * Disconnette il websocket
      * @param code Il codice di stato con il quale chiudere la connessione
-     * @param reason La ragione per il quale la connessione è stata chiusa
+     * @param reason La ragione per il quale la connessione è stata chiusa, al massimo 123 byte
      * @param timeout Opzionale. Il tempo massimo, in ms, per attendere il pacchetto di chiusura di risposta.
      *                Se minore o uguale a 0, allora la connessione non attende il pacchetto di risposta e chiude immediatamente la connessione.
      */
@@ -87,14 +88,8 @@ export default abstract class Connection {
                 if(this.socket == undefined || this._status === 'closing' || this._status === 'closed')
                     return reject(new Error('The websocket is already disconnected'));
 
-                // Costruisco il frame di chiusura: 2 byte per il codice, seguiti dalla ragione
-                const reasonBuffer = Buffer.from(reason, 'utf-8');
-                const payload = Buffer.alloc(2 + reasonBuffer.length);
-                payload.writeUInt16BE(code, 0);
-                reasonBuffer.copy(payload, 2);
-
-                // Invio il frame
-                this.socket.write(encodeFrame(OPCODE.CLOSE, payload, this.masked));
+                // Invio il frame di chiusura; Se il codice o la ragione non sono validi la promise fallisce e la connessione resta aperta
+                this.socket.write(encodeFrame(OPCODE.CLOSE, encodeClose(code, reason), this.masked));
 
                 // Aggiorno lo stato del socket
                 this._status = 'closing';
@@ -264,9 +259,8 @@ export default abstract class Connection {
                     return;
                 }
 
-                // Estraggo il codice di chiusura e la ragione, se sono presenti
-                const code = payload.length >= 2 ? payload.readUInt16BE(0) : 1000;
-                const reason = payload.subarray(2).toString('utf-8');
+                // Estraggo il codice di chiusura e la ragione
+                const { code, reason } = decodeClose(payload);
 
                 // Invio un pacchetto di chiusura con le stesse informazioni e termino la connessione TCP
                 this.shutdown(code, reason, 0).catch((error) => this.fail(error));
