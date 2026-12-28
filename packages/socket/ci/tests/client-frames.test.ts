@@ -21,6 +21,17 @@ describe('Dati inviati dal Client Node',
 
         afterEach(async () => { await server.stop(); });
 
+        test('Il frame di chiusura è mascherato, sia chiudendo sia rispondendo ad una chiusura',
+            async () => {
+                await client.disconnect(1000, '', 0);
+                expect((await peer.nextClose()).masked).toBe(true);
+
+                await client.connect(server.url);
+                server.peers[1].send(Buffer.from([3, 232]), { opcode: 8 });
+                expect(await server.peers[1].nextClose()).toEqual({ code: 1000, reason: '', masked: true });
+            }
+        );
+
         test('Il pong contiene solo il tipo e il contenuto del ping',
             async () => {
                 peer.send(Buffer.from([0, 7]));

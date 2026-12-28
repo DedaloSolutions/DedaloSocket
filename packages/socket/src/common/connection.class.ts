@@ -91,7 +91,7 @@ export default abstract class Connection {
                 reasonBuffer.copy(payload, 2);
 
                 // Invio il frame
-                this.socket.write(encodeFrame(OPCODE.CLOSE, payload));
+                this.socket.write(encodeFrame(OPCODE.CLOSE, payload, this.masked));
 
                 // Aggiorno lo stato del socket
                 this._status = 'closing';
