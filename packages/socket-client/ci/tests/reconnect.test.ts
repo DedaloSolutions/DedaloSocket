@@ -69,7 +69,8 @@ describe('Riconnessione del Client browser',
                 await sleep(80);
 
                 expect(client.status).toBe('closed');
-                expect(silent.peers.length).toBe(1);
+                // Il WebSocket di Node 22 riapre una connessione TCP senza usarla: conto solo le richieste di upgrade
+                expect(silent.peers.filter((peer) => peer.header !== '').length).toBe(1);
                 await silent.stop();
             }
         );
