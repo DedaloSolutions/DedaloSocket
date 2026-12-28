@@ -92,7 +92,7 @@ Oggi c'è solo un "Hello world", con copertura allo 0%.
   - schema del protocollo: tipi di messaggio, id, handshake, ping
   - scelte tecniche e limiti noti
 - [ ] Aggiungere una GitHub Action con lint, test e build
-- [ ] Ripetere la ricerca di credenziali nella cronologia con uno strumento dedicato, come `gitleaks` (una prima ricerca per parole chiave non ha trovato nulla)
+- [x] Ripetere la ricerca di credenziali nella cronologia con uno strumento dedicato, come `gitleaks` (una prima ricerca per parole chiave non ha trovato nulla)
 - [ ] Rendere pubblico il repository, con descrizione, argomenti e una prima release
 
 ## Ordine consigliato

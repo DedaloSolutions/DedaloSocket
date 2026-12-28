@@ -1,0 +1,6 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "La chiave di esempio della RFC 6455, pubblica e usata nei test"
+regexes = ['''dGhlIHNhbXBsZSBub25jZQ==''']
