@@ -40,7 +40,7 @@ export default tseslint.config(
 
     // Negli esempi e negli script la console è l'unico modo di mostrare qualcosa
     {
-        files: ['packages/*/index.ts', 'packages/*/ci/**', 'ci/**'],
+        files: ['packages/*/example/**', 'packages/*/ci/**', 'ci/**'],
         rules: { 'no-console': 'off' }
     }
 );

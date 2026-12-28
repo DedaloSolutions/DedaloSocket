@@ -1,9 +1,9 @@
 import { createServer } from 'http';
-import { Server } from './src';
+import { Server } from '../src';
 
 
-void (
-    async () => {
+(
+    () => {
         const server = createServer(
             (req, res) => {
                 res.writeHead(200, { 'Content-Type': 'text/plain' });
@@ -19,7 +19,7 @@ void (
 
 
         const serverWebsocket = new Server();
-        await serverWebsocket.listen(server);
+        serverWebsocket.listen(server);
 
         serverWebsocket.on('connection',
             async (uuid, socket, handshake) => {

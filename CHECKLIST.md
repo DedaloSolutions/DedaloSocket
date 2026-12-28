@@ -83,7 +83,7 @@ Oggi c'è solo un "Hello world", con copertura allo 0%.
 - [x] Completare i `package.json`: descrizione, parole chiave, `engines`, `files`, URL del repository
 - [x] Rinominare pacchetti e cartelle in base ai nuovi nomi
 - [x] Togliere `.DS_Store` da git e aggiungerlo a `.gitignore`, insieme a `coverage`
-- [ ] Spostare gli `index.ts` dimostrativi in una cartella `example`
+- [x] Spostare gli `index.ts` dimostrativi in una cartella `example`
 - [x] Estrarre il codice duplicato tra Socket e Client Node (lettura e scrittura dei frame, eventi, richieste) in moduli comuni
 - [ ] Scrivere il README in inglese:
   - scopo dichiarato: progetto didattico; in produzione usare `ws` o Socket.IO

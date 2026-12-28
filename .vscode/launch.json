@@ -5,7 +5,7 @@
             "name": "Debug server with Nodemon",
             "type": "node",
             "request": "launch",
-            "args": [ "index.ts" ],
+            "args": [ "example/index.ts" ],
             "runtimeArgs": [ "${workspaceFolder}/node_modules/nodemon/bin/nodemon.js" ],
             "cwd": "${workspaceFolder}/packages/socket",
             "internalConsoleOptions": "openOnSessionStart"
@@ -14,7 +14,7 @@
             "name": "Debug client with Nodemon",
             "type": "node",
             "request": "launch",
-            "args": [ "index.ts" ],
+            "args": [ "example/index.ts" ],
             "runtimeArgs": [ "${workspaceFolder}/node_modules/nodemon/bin/nodemon.js" ],
             "cwd": "${workspaceFolder}/packages/socket-client",
             "internalConsoleOptions": "openOnSessionStart"
