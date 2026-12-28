@@ -475,6 +475,9 @@ export default abstract class Connection {
 
             // Inserisco la richiesta in sospeso con la funzione di callback
             this.pendingRequests.set(id, (response: any) => {
+                // Elimino la richiesta in sospeso, che può ricevere una sola risposta
+                this.pendingRequests.delete(id);
+
                 // Elimino il timeout
                 clearTimeout(timeout);
 

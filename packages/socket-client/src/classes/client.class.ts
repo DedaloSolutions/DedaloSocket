@@ -293,6 +293,9 @@ export default class Client {
 
             // Inserisco la richiesta in sospeso con la funzione di callback
             this.pendingRequests.set(id, (response: any) => {
+                // Elimino la richiesta in sospeso, che può ricevere una sola risposta
+                this.pendingRequests.delete(id);
+
                 // Rimuovo il timeout
                 clearTimeout(timeout);
 
