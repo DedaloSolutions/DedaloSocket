@@ -254,16 +254,20 @@ export default class Client extends Connection {
      * @param code Il codice di stato con il quale chiudere la connessione
      * @param reason La ragione per il quale la connessione è stata chiusa
      */
-    protected async close(code: number = 1000, reason: string = ''): Promise<void> {
+    protected close(code: number = 1000, reason: string = ''): void {
         // Se il socket è già chiuso
         if(this.socket == undefined || this._status === 'closed')
             // Esco dalla funzione
             return;
 
-        // Chiudo la connessione
-        await super.close(code, reason);
+        clearTimeout(this.heartbeatTimeout);
 
-        this.scheduleReconnect();
+        // Chiudo la connessione
+        super.close(code, reason);
+
+        // Un handler dell'evento "close" potrebbe aver già avviato una nuova connessione
+        if(this.status === 'closed')
+            this.scheduleReconnect();
     }
 
     /**

@@ -8,13 +8,19 @@ import ProtocolError from '../common/protocol-error';
 export interface SocketOptions {
     /** Dimensione massima di un messaggio ricevuto, in byte; Oltre il limite la connessione viene chiusa con il codice 1009. Predefinito: 1 MiB */
     maxPayload?: number;
+
+    /** Tempo massimo entro il quale il client deve inviare i dati di handshake, in ms. Predefinito: 10 secondi */
+    handshakeTimeout?: number;
 }
+
+const DEFAULT_HANDSHAKE_TIMEOUT = 10 * 1000;
 
 export default class Socket extends Connection {
     private readonly pingInterval: number = 5 * 1000;  // Ogni quanto inviare un segnale di ping, in ms, dall'ultimo messaggio ricevuto
     private readonly pingTimeout: number = 2 * 1000;   // Quanto attendere per una risposta pong, in ms; Dev'essere minore del pingInterval
-    private pingRequests: { [id: number]: () => void } = {};
     private pingId: number = 1;
+    private pendingPing?: number;                      // L'id del ping in attesa di risposta
+    private timer?: NodeJS.Timeout;                    // Attende, a seconda della fase, l'handshake, il pong o il prossimo ping
 
     public handshake: any;
 
@@ -23,12 +29,15 @@ export default class Socket extends Connection {
      * @param socket Il socket TCP, sul quale l'handshake HTTP è già avvenuto
      * @param options Opzionale. Le opzioni della connessione
      */
-    constructor(socket: internal.Duplex, { maxPayload = DEFAULT_MAX_PAYLOAD }: SocketOptions = {}) {
+    constructor(socket: internal.Duplex, { maxPayload = DEFAULT_MAX_PAYLOAD, handshakeTimeout = DEFAULT_HANDSHAKE_TIMEOUT }: SocketOptions = {}) {
         super(false);
 
         this.maxPayload = maxPayload;
 
         this.attach(socket);
+
+        // Una connessione che non completa l'handshake non deve restare aperta
+        this.timer = setTimeout(() => this.fail(new ProtocolError(1002, 'Handshake timeout')), handshakeTimeout);
 
         // Invio le informazioni di handshake
         this.sendHandshake({ pingInterval: this.pingInterval });
@@ -56,8 +65,9 @@ export default class Socket extends Connection {
         // Aggiorno lo stato
         this._status = 'open';
 
-        // Avvio il ping per controllare la stabilità della connessione
-        void this.checkHeartbeat();
+        // Annullo il timeout dell'handshake e avvio il ping per controllare la stabilità della connessione
+        clearTimeout(this.timer);
+        this.sendPing();
     }
 
     /**
@@ -69,78 +79,48 @@ export default class Socket extends Connection {
         if(payload.length === 0)
             throw new ProtocolError(1002, 'Truncated message');
 
-        // Cerco il callback per terminare la richiesta di ping con successo
-        const resolve = this.pingRequests[payload[0]];
-
-        // Se non ho trovato la richiesta corrispondente
-        if(resolve == undefined) {
+        // Se non è la risposta all'ultimo ping
+        if(this.pendingPing == undefined || payload[0] !== this.pendingPing) {
             this.raise('error', new Error('Received a pong, but it doesn\'t match any ping'));
             return;
         }
 
-        // Richiamo la funzione di risoluzione del ping
-        resolve();
+        this.pendingPing = undefined;
+
+        // Annullo il timeout del pong e programmo il prossimo ping
+        clearTimeout(this.timer);
+        this.timer = setTimeout(() => this.sendPing(), this.pingInterval);
     }
 
     /**
      * Funzione di supporto interna
-     * Richiamata al termine dell'handshake o all'arrivo di ping o messaggi.
-     * Verifica che i ping del server arrivino e che, quindi, il websocket sia ancora connesso.
+     * Verifica che il client sia ancora connesso, chiudendo la connessione se non risponde
      */
-    private async checkHeartbeat(): Promise<boolean> {
-        return new Promise<boolean>(
-            (resolve) => {
-                // Se il socket non è connesso, evito di far richiesta di ping
-                if(this._status !== 'open')
-                    return;
+    private sendPing(): void {
+        // Se il socket non è connesso, evito di far richiesta di ping
+        if(this._status !== 'open')
+            return;
 
-                // Genero un id
-                const id = this.pingId;
-                this.pingId = (this.pingId + 1) % 256;
+        // Genero un id
+        this.pendingPing = this.pingId;
+        this.pingId = (this.pingId + 1) % 256;
 
-                // Creo un timeout per respingere il ping dopo un certo periodo di tempo
-                const pingTimeout = setTimeout(
-                    () => {
-                        // Rimuovo la richiesta da pingRequests, in quanto scaduta
-                        delete this.pingRequests[id];
+        // Se la risposta non arriva in tempo chiudo la connessione
+        this.timer = setTimeout(() => this.close(1006, 'Ping timeout'), this.pingTimeout);
 
-                        // Chiudo la connessione forzatamente
-                        void this.close();
+        // Invio il ping
+        this.post(Buffer.from([MESSAGE.PING, this.pendingPing]));
+    }
 
-                        // Sollevo un'errore all'interno della promise
-                        resolve(false);
-                    },
-                this.pingTimeout);
-
-                // Inserisco la funzione di risoluzione della promise
-                this.pingRequests[id] = () => {
-                    // Rimuovo la richiesta da pingRequests, in quanto completata
-                    delete this.pingRequests[id];
-
-                    // Termino il timeout
-                    clearTimeout(pingTimeout);
-
-                    // Termino la promise
-                    resolve(true);
-
-                    // Avvio un timeout per inviare il prossimo ping
-                    setTimeout(
-                        () => {
-                            // Se il socket non è connesso, evito di far richiesta di ping
-                            if(this._status !== 'open')
-                                return;
-
-                            // Altrimenti procedo con il ping
-                            void this.checkHeartbeat();
-                        },
-                    this.pingInterval)
-                }
-
-
-                // Invio il ping
-                this.post(Buffer.from([MESSAGE.PING, id]));
-            }
-        );
+    /**
+     * Funzione di supporto interna.
+     * Disconnette immediatamente il websocket, senza inviare alcun pacchetto di conferma.
+     * @param code Il codice di stato con il quale chiudere la connessione
+     * @param reason La ragione per il quale la connessione è stata chiusa
+     */
+    protected close(code: number = 1000, reason: string = ''): void {
+        clearTimeout(this.timer);
+        super.close(code, reason);
     }
 
 

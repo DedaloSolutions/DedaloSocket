@@ -8,6 +8,9 @@ import toError from './to-error';
 // Dimensione massima di un messaggio ricevuto, in byte, se non specificata
 export const DEFAULT_MAX_PAYLOAD = 1024 * 1024;
 
+// Tempo concesso all'altro lato per terminare la connessione TCP dopo la chiusura, in ms
+const TCP_CLOSE_TIMEOUT = 1000;
+
 export type Status = 'connecting' | 'handshake' | 'open' | 'closing' | 'closed';
 
 /**
@@ -103,7 +106,7 @@ export default abstract class Connection {
                         // Controllo se il dato ricevuto è un frame di chiusura (opcode 0x88)
                         if(data[0] === 0x88) {
                             // Chiudo la connessione
-                            void this.close(code, reason);
+                            this.close(code, reason);
 
                             // Termino la promise
                             resolve();
@@ -119,7 +122,7 @@ export default abstract class Connection {
                     setTimeout(
                         () => {
                             // Chiudo la connessione
-                            void this.close(code, reason);
+                            this.close(code, reason);
 
                             // Sollevo un'eccezione
                             reject(new Error('Timeout waiting for close frame acknowledgment.'));
@@ -127,7 +130,7 @@ export default abstract class Connection {
                     timeout);
                 } else {
                     // Altrimenti chiudo immediatamente la connessione
-                    void this.close(code, reason);
+                    this.close(code, reason);
 
                     // Termino la promise
                     resolve();
@@ -142,22 +145,28 @@ export default abstract class Connection {
      * @param code Il codice di stato con il quale chiudere la connessione
      * @param reason La ragione per il quale la connessione è stata chiusa
      */
-    protected async close(code: number = 1000, reason: string = ''): Promise<void> {
+    protected close(code: number = 1000, reason: string = ''): void {
+        const socket = this.socket;
+
         // Se il socket è già chiuso
-        if(this.socket == undefined || this._status === 'closed')
+        if(socket == undefined || this._status === 'closed')
             // Esco dalla funzione
             return;
 
         // Aggiorno lo stato
         this._status = 'closed';
 
-        // Chiudo la connessione
-        await new Promise<void>((resolve) => this.socket!.end(() => resolve()));
+        // Chiudo la connessione dopo l'invio dei dati in sospeso; Se l'altro lato non collabora, la interrompo
+        const timeout = setTimeout(() => socket.destroy(), TCP_CLOSE_TIMEOUT);
+        socket.once('close', () => clearTimeout(timeout));
+        socket.end();
+
+        if(socket.destroyed)
+            clearTimeout(timeout);
 
         // Sollevo l'evento di chiusura
         this.raise('close', { code, reason });
     }
-
 
     /**
      * Funzione di supporto interna
@@ -169,8 +178,15 @@ export default abstract class Connection {
         this.reader = new FrameReader(this.maxPayload);
         this._status = 'handshake';
 
-        socket.on('data', (data) => this.receive(data));
-        socket.on('error', (error) => this.raise('error', error));
+        // Dopo una riconnessione gli eventi del vecchio socket non riguardano più questa istanza
+        const isCurrent = () => this.socket === socket && this._status !== 'closed';
+
+        socket.on('data', (data) => { if(isCurrent()) this.receive(data); });
+        socket.on('error', (error) => { if(isCurrent()) this.raise('error', error); });
+
+        // La connessione TCP è terminata senza un frame di chiusura; Secondo la RFC 6455 questo caso è indicato dal codice 1006
+        socket.on('end', () => { if(isCurrent()) this.close(1006, ''); });
+        socket.on('close', () => { if(isCurrent()) this.close(1006, ''); });
     }
 
     /**
@@ -217,7 +233,7 @@ export default abstract class Connection {
 
         // Se stavo già attendendo la chiusura non potrei comunque leggere la risposta
         if(this._status === 'closing')
-            void this.close(error.code, error.message);
+            this.close(error.code, error.message);
         else if(this._status !== 'closed')
             this.shutdown(error.code, error.message, 0).catch((error) => this.raise('error', error));
     }
