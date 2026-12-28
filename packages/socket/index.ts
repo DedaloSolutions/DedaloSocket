@@ -1,5 +1,5 @@
 import { createServer } from 'http';
-import { Server, Client } from './src';
+import { Server } from './src';
 
 
 (
@@ -28,12 +28,12 @@ import { Server, Client } from './src';
                 // Imposto l'handler per la disconnessione
                 socket.on('close',
                     ({ code, reason }) => {
-                        console.log('[Server] Client with uuid ' + uuid + ' disconnected');
+                        console.log('[Server] Client with uuid ' + uuid + ' disconnected', { code, reason });
                     }
                 )
 
                 // Imposto l'handler per l'evento "echo", che restituisce il payload
-                socket.on('echo', 
+                socket.on('echo',
                     (data) => {
                         return data;
                     }
@@ -60,11 +60,11 @@ import { Server, Client } from './src';
                         100);
                     }
                 )
-                
+
 
                 console.log('[Server] Emitted event "echo" with', { from: 'Server' });
 
-                await socket.emit('echo', { from: 'Server' }, 
+                await socket.emit('echo', { from: 'Server' },
                     (response) => {
                         console.log('[Server] Event "echo" responded with ', response);
                     }

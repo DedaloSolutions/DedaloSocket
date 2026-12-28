@@ -19,7 +19,7 @@ import { Client } from './src';
             )
 
             // Imposto l'handler per l'evento "echo", che restituisce il payload
-            client.on('echo', 
+            client.on('echo',
                 (data) => {
                     return data;
                 }
@@ -50,14 +50,14 @@ import { Client } from './src';
             // Sollevo un'evento "echo"
             console.log('[Client] Emitted event "echo" with', { from: 'Client' });
 
-            await client.emit('echo', { from: 'Client' }, 
+            await client.emit('echo', { from: 'Client' },
                 (response) => {
                     console.log('[Client] Event "echo" responded with ', response);
                 }
             );
 
             client.emit('log', { event: 'fromClient' });
-                
+
         } catch (exception) {
             console.error(exception);
         }

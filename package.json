@@ -6,6 +6,13 @@
   ],
   "scripts": {
     "compile": "npm run compile --workspaces",
+    "lint": "npm run lint --workspaces",
     "test": "npm run test --workspaces"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1",
+    "typescript-eslint": "^8.78.0"
   }
 }

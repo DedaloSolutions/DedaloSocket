@@ -4,7 +4,7 @@ import crypto from 'crypto';
 
 export default class Socket {
     private _status: 'handshake' | 'open' | 'closing' | 'closed' = 'handshake';
-    
+
     private readonly pingInterval: number = 5 * 1000;  // Ogni quanto inviare un segnale di ping, in ms, dall'ultimo messaggio ricevuto
     private readonly pingTimeout: number = 2 * 1000;   // Quanto attendere per una risposta pong, in ms; Dev'essere minore del pingInterval
     private pingRequests: { [id: number]: () => void } = {};
@@ -38,11 +38,11 @@ export default class Socket {
      * @param code Il codice di stato con il quale chiudere la connessione
      * @param reason La ragione per il quale la connessione è stata chiusa
      * @param timeout Opzionale. Il tempo massimo, in ms, per attendere il pacchetto di chiusura di risposta.
-     *                Se minore o uguale a 0, allora la connessione non attende il pacchetto di risposta e chiude immediatamente la connessione. 
+     *                Se minore o uguale a 0, allora la connessione non attende il pacchetto di risposta e chiude immediatamente la connessione.
      */
     public async disconnect(code: number = 1000, reason: string = '', timeout: number = 5000): Promise<void> {
         return new Promise(
-            async (resolve, reject) => {
+            (resolve, reject) => {
                 // Se il websocket è già disconnesso
                 if(this._status === 'closing' || this._status === 'closed')
                     return reject(new Error('The websocket is already disconnected'));
@@ -58,7 +58,7 @@ export default class Socket {
                 // Calcolo la lunghezza del payload
                 const payloadLength = payload.length;
                 const lengthByte = payloadLength < 126 ? payloadLength : payloadLength < 65536 ? 126 : 127;
-                
+
                 // Costruisco l'header WebSocket
                 const header = lengthByte === 126
                     ? Buffer.from([ 0x88, 126, (payloadLength >> 8) & 0xff, payloadLength & 0xff ])
@@ -74,7 +74,7 @@ export default class Socket {
 
                 // Aggiorno lo stato del socket
                 this._status = 'closing';
-        
+
                 // Mi metto in ascolto per attendere il pacchetto di chiusura
                 this.socket.once('data',
                     async (data) => {
@@ -155,7 +155,7 @@ export default class Socket {
      */
     private async checkHeartbeat(): Promise<boolean> {
         return new Promise<boolean>(
-            (resolve, reject) => {
+            (resolve) => {
                 // Se il socket non è connesso, evito di far richiesta di ping
                 if(this._status !== 'open')
                     return;
@@ -231,14 +231,14 @@ export default class Socket {
         const firstByte = rawData[0];
         const fin = (firstByte & 0x80) !== 0; // Ottengo il bit di FIN (1 se è un frame finale)
         const opcode = firstByte & 0x0F; // Estraggo l'opcode (gli ultimi 4 bit)
-    
+
         // Il secondo byte contiene il bit di MASK e la lunghezza del payload
         const secondByte = rawData[1];
         const masked = (secondByte & 0x80) !== 0; // Ottengo il bit di MASK (1 se il payload è mascherato)
         let payloadLength = secondByte & 0x7F; // Estraggo la lunghezza del payload (ultimi 7 bit)
-    
+
         let offset = 2;
-    
+
         // Determino la lunghezza effettiva del payload
         if (payloadLength === 126) {
             payloadLength = rawData.readUInt16BE(offset);
@@ -247,15 +247,15 @@ export default class Socket {
             payloadLength = Number(rawData.readBigUInt64BE(offset)); // Uso BigInt per evitare shifting
             offset += 8;
         }
-    
+
         // Estraggo la maschera se presente
         const maskKey = masked ? rawData.subarray(offset, offset + 4) : Buffer.alloc(0);
         if(masked)
             offset += 4;
-    
+
         // Estraggo il payload
         let data = rawData.subarray(offset, offset + payloadLength);
-    
+
         // Se la maschera è presente, la applico al payload
         if(masked) {
             const unmaskedPayload = Buffer.alloc(data.length);
@@ -339,32 +339,32 @@ export default class Socket {
                     case 2: { // Richiesta
                         // Estrapolo l'id del messaggio, se è presente
                         const id = data.readUInt8(1);
-                    
+
 
                         // Estraggo la lunghezza del nome dell'evento
                         const eventNameLength = data.readUInt8(2);
-                
+
                         // Estraggo il nome dell'evento
                         const eventName = data.subarray(3, 3 + eventNameLength).toString('utf-8');
-                
-                        
+
+
                         // Mi assicuro che non sia un evento gestito dalla classe
                         if(['handshake', 'open', 'error', 'close', '*'].includes(eventName)) {
                             // Sollevo un'errore
                             this.raise('error', new Error(`Received emit from client for a reserved event: ${eventName}`));
-                            
+
                             // Esco dallo switch
                             break;
                         }
-                    
+
 
                         // Estraggo il payload
                         const payloadBuffer = data.subarray(3 + eventNameLength);
                         const payload = this.decode(payloadBuffer);
-                
+
                         // Ottengo gli handler collegati a quell'evento
                         const specificHandlers = this.handlers[eventName] ?? [];
-                
+
                         // Dichiaro la variabile che conterrà il risultato dell'handler richiamato
                         let result: any;
 
@@ -386,7 +386,7 @@ export default class Socket {
                                 // Sollevo un'errore
                                 this.raise('error', new Error(`No handler returns a value for event ${eventName}, that requires a response.`));
 
-                            
+
                             // Converto il valore restituito dall'handler in un Buffer
                             const resultBuffer = this.encode(result ?? null);
 
@@ -399,7 +399,7 @@ export default class Socket {
                             // Invio il frame
                             await this.send('binary', frame);
                         }
-                
+
                         break;
                     }
 
@@ -409,7 +409,7 @@ export default class Socket {
 
                         // Estrapolo la funzione di risoluzione della richiesta in sospeso
                         const resolve = this.pendingRequests[id];
-                                    
+
                         if(resolve == undefined) {
                             // Sollevo un errore
                             this.raise('error', new Error(`Received a response for id ${id} but to pending request was found`));
@@ -429,7 +429,7 @@ export default class Socket {
 
                 break;
             }
-    
+
             case 0x9: {
                 // La richiesta è di tipo 'Ping', rispondo con un 'Pong' con lo stesso payload
                 this.send('pong', data);
@@ -437,7 +437,7 @@ export default class Socket {
             }
 
             case 0xA: {
-                
+
                 break;
             }
 
@@ -461,7 +461,7 @@ export default class Socket {
                 this.disconnect(closeCode, closeReason, 0);
                 break;
             }
-            
+
             default:
                 this.raise('error', new Error(`Received message with unsupported opcode: ${opcode}`));
         }
@@ -491,7 +491,7 @@ export default class Socket {
                 payload = Buffer.from(data as string, 'utf-8');
                 opcode = 0x1;
                 break;
-                
+
             case 'binary':
                 payload = data as Buffer;
                 opcode = 0x2;
@@ -508,10 +508,10 @@ export default class Socket {
                 break;
         }
 
-    
+
         // Calcolo la lunghezza del payload
         const payloadLength: number[] = [];
-    
+
         // A seconda della lunghezza del payload, inserisco l'opportuno header
         if(payload.length < 126) {
             payloadLength.push(payload.length); // Mask bit set + payload length
@@ -523,7 +523,7 @@ export default class Socket {
             for(let i=7; i>=0; i--)
                 payloadLength.push((payload.length >> (i * 8)) & 0xff);
         }
-    
+
 
         // Unisco tutte le informazioni per creare il frame da inviare
         const frame = Buffer.concat([
@@ -536,7 +536,7 @@ export default class Socket {
 
         // Scrivo il frame sul socket
         return new Promise<void>(
-            async (resolve, reject) => {
+            (resolve, reject) => {
                 // Scrivo il buffer, verificando se il buffer è troppo grosso e il socket sta "drain-ando"
                 const isDraining = this.socket.write(frame,
                     (err) => {
@@ -551,11 +551,11 @@ export default class Socket {
 
                 // Se il buffer sta ancora scrivendo
                 if(!isDraining)
-                    // Attendo che il drain sia finito
-                    await new Promise(resolve => this.socket.once('drain', resolve));
-
-                // Termino la promise
-                resolve();
+                    // Attendo che il drain sia finito prima di terminare la promise
+                    this.socket.once('drain', () => resolve());
+                else
+                    // Termino la promise
+                    resolve();
             }
         );
     }
@@ -574,7 +574,7 @@ export default class Socket {
     /**
      * Funzione di supporto interna
      * Richiamata dopo aver ricevuto una richiesta o una risposta dal websocket
-     * @param data Il Buffer da decodificare 
+     * @param data Il Buffer da decodificare
      * @returns Il dato originale, tratto dal contenuto in JSON del Buffer
      */
     private decode(data: Buffer): any {
@@ -593,25 +593,25 @@ export default class Socket {
         // Mi assicuro che il websocket sia connesso
         if(this.socket == undefined || this.status !== 'open')
             throw new Error('The websocket is not connected');
-    
+
         // Mi assicuro che non sia un evento gestito dalla classe
         if(['handshake', 'open', 'error', 'close', '*'].includes(eventName))
             throw new Error('Cannot emit a class internal event as handshake, open, error, close or "*"');
-    
+
         // Estrapolo il nome dell'evento e lo valido
         const eventNameBytes = Buffer.from(eventName, 'utf-8');
-    
+
         if(eventNameBytes.length > 255)
             throw new Error('Event name too long (max 255 bytes)');
-    
+
 
         // Ottengo un id univoco
         const id = (callback == undefined) ? 0 : this.requestId;
-    
+
         if(callback != undefined) {
             // Incremento il requestId fino a 255, evitando lo zero
             this.requestId = ((this.requestId + 1) % 256) || 1;
-        
+
             // Imposto il timeout per sollevare un'errore nel caso non ci fosse una risposta
             const timeout = setTimeout(
                 () => {
@@ -632,11 +632,11 @@ export default class Socket {
                 callback.call(undefined, response);
             };
         }
-            
+
         // Encode il payload
         const payloadBytes = this.encode(payload);
-    
-        
+
+
         // Costruisco il frame
         const frame = Buffer.alloc(3 + eventNameBytes.length + payloadBytes.length);
         frame.writeUInt8(2, 0); // Il tipo di pacchetto, 2 per una richiesta (1 byte)
@@ -644,7 +644,7 @@ export default class Socket {
         frame.writeUInt8(eventNameBytes.length, 2); // La lunghezza del nome dell'evento (1 byte)
         eventNameBytes.copy(frame, 3); // Il nome dell'evento
         payloadBytes.copy(frame, 3 + eventNameBytes.length); // Il payload
-        
+
         // Invio il frame
         return this.send('binary', frame);
     }
@@ -729,7 +729,7 @@ export default class Socket {
     public static fromUpgradeRequest(req: IncomingMessage, socket: internal.Duplex): Socket | null {
         // Estrapolo la chiave generata casualmente dal client
         const key = req.headers['sec-websocket-key'];
-                    
+
         // Se la chiave non è presente
         if(key == undefined) {
             // Distruggo il socket
@@ -739,7 +739,7 @@ export default class Socket {
             return null;
         }
 
-    
+
         // Altrimenti invio l'handshake: genero l'hash di risposta
         const acceptKey = crypto.createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
 
@@ -750,7 +750,7 @@ export default class Socket {
             'Connection: Upgrade',
             `Sec-WebSocket-Accept: ${acceptKey}`
         ];
-    
+
         socket.write(headers.join('\r\n') + '\r\n\r\n');
 
         // Restituisco l'istanza di client websocket
