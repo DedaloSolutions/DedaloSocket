@@ -1,6 +1,6 @@
 {
   "name": "@dedalosolutions/socket",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "A small WebSocket server and Node.js client written from scratch on top of TCP, with events, acknowledgements and heartbeat. Educational project.",
   "keywords": [
     "websocket",

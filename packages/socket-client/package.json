@@ -1,6 +1,6 @@
 {
   "name": "@dedalosolutions/socket-client",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "Browser client for @dedalosolutions/socket, with events, acknowledgements, heartbeat and automatic reconnection. Educational project.",
   "keywords": [
     "websocket",

@@ -14,14 +14,14 @@ A WebSocket server and two clients (Node.js and browser) written from scratch in
 
 ## Quick start
 
-The packages are not on the npm registry. Install the ones you need from the files attached to a [release](https://github.com/DedaloSolutions/DedaloSocket/releases), replacing `0.0.1` with the version you want:
+The packages are not on the npm registry. Install the ones you need from the files attached to a [release](https://github.com/DedaloSolutions/DedaloSocket/releases), replacing `0.1.0` with the version you want:
 
 ```sh
 # Server and Node.js client
-npm install https://github.com/DedaloSolutions/DedaloSocket/releases/download/v0.0.1/dedalosolutions-socket-0.0.1.tgz
+npm install https://github.com/DedaloSolutions/DedaloSocket/releases/download/v0.1.0/dedalosolutions-socket-0.1.0.tgz
 
 # Browser client
-npm install https://github.com/DedaloSolutions/DedaloSocket/releases/download/v0.0.1/dedalosolutions-socket-client-0.0.1.tgz
+npm install https://github.com/DedaloSolutions/DedaloSocket/releases/download/v0.1.0/dedalosolutions-socket-client-0.1.0.tgz
 ```
 
 Server:
@@ -161,7 +161,7 @@ To see it working, run `npm run example -w packages/socket` and, in another term
 
 The tests also check the protocol against [`ws`](https://github.com/websockets/ws), which is only a development dependency.
 
-To publish a release, set the same version in the `package.json` of both packages, commit, then push a tag with that version (for example `v0.0.1`): a GitHub Action builds the packages and attaches them to the release.
+To publish a release, set the same version in the `package.json` of both packages, commit, then push a tag with that version (for example `v0.1.0`): a GitHub Action builds the packages and attaches them to the release.
 
 ## License
 

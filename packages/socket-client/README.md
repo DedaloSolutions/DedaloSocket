@@ -4,10 +4,10 @@ Browser client for [`@dedalosolutions/socket`](https://github.com/DedaloSolution
 
 > This is an **educational project**. In production use the native `WebSocket` with [`ws`](https://github.com/websockets/ws), or [Socket.IO](https://socket.io). It is **not compatible** with Socket.IO.
 
-The package is not on the npm registry. Install the file attached to a [release](https://github.com/DedaloSolutions/DedaloSocket/releases), replacing `0.0.1` with the version you want:
+The package is not on the npm registry. Install the file attached to a [release](https://github.com/DedaloSolutions/DedaloSocket/releases), replacing `0.1.0` with the version you want:
 
 ```sh
-npm install https://github.com/DedaloSolutions/DedaloSocket/releases/download/v0.0.1/dedalosolutions-socket-client-0.0.1.tgz
+npm install https://github.com/DedaloSolutions/DedaloSocket/releases/download/v0.1.0/dedalosolutions-socket-client-0.1.0.tgz
 ```
 
 ```ts
