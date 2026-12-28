@@ -47,15 +47,13 @@
     "compile": "npm run clean && npm run compile:cjs && npm run compile:esm",
     "compile:esm": "tsc --project tsconfig.esm.json && node ../../ci/esm.mjs",
     "compile:cjs": "tsc --project tsconfig.cjs.json",
-    "obfuscate": "javascript-obfuscator dist -o dist --target node",
-    "build": "npm run lint && npm run test && npm run compile && npm run obfuscate",
+    "build": "npm run lint && npm run test && npm run compile",
     "prepublishOnly": "npm run build",
     "example": "ts-node ./example/index.ts"
   },
   "devDependencies": {
     "@types/jest": "^29.5.14",
     "@types/node": "^22.10.1",
-    "javascript-obfuscator": "^4.1.1",
     "jest": "^29.7.0",
     "nodemon": "^3.1.9",
     "ts-jest": "^29.2.5",

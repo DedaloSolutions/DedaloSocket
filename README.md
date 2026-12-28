@@ -143,7 +143,6 @@ A browser can only send 1000 and the codes from 3000 to 4999, so the browser cli
 - `maxPayload` limits the size of a message, not the number of requests in progress, and there is no rate limiting.
 - The browser client has no `maxPayload`, because the browser receives the whole message before handing it over.
 - Text messages are not part of the protocol: they are ignored and reported by the `error` event.
-- The published code is obfuscated: to read or debug it, use this repository.
 
 ## Development
 
@@ -154,7 +153,7 @@ npm install
 npm run lint
 npm test
 npm run compile
-npm run build           # lint, tests, compilation and obfuscation, then a check on the packed files
+npm run build           # lint, tests and compilation, then a check on the packed files
 ```
 
 To see it working, run `npm run example -w packages/socket` and, in another terminal, `npm run example -w packages/socket-client`.

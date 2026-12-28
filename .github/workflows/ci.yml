@@ -29,7 +29,3 @@ jobs:
 
       - name: Compile and check the packages
         run: npm run compile && npm run test:package
-
-      # Same steps as "npm run build": the published code is obfuscated, so it must be checked too
-      - name: Obfuscate and check the packages again
-        run: npm run obfuscate --workspaces && npm run test:package

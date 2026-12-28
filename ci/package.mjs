@@ -1,7 +1,7 @@
 /**
  * Prova i pacchetti così come verrebbero pubblicati.
  * Crea gli archivi con npm pack, li estrae in una cartella temporanea e li usa con import, require e typescript.
- * Va eseguito dopo compile o build, in modo da verificare anche il codice offuscato.
+ * Va eseguito dopo compile o build.
  */
 import { execFileSync } from 'child_process';
 import { createRequire } from 'module';
