@@ -152,7 +152,8 @@ export class RawPeer {
      */
     public async nextClose(): Promise<{ code: number, reason: string, masked: boolean }> {
         const { payload, masked } = await this.next((frame) => frame.opcode === 8, 'un frame di chiusura');
-        return { code: payload.readUInt16BE(0), reason: payload.subarray(2).toString(), masked };
+        // Un frame vuoto equivale ad una chiusura normale: è ciò che inviano i browser se non viene indicato un codice
+        return { code: payload.length === 0 ? 1000 : payload.readUInt16BE(0), reason: payload.subarray(2).toString(), masked };
     }
 
     /**
