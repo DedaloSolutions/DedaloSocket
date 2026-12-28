@@ -80,7 +80,7 @@ Oggi c'è solo un "Hello world", con copertura allo 0%.
 
 ### Da fare
 - [x] Sostituire la licenza proprietaria con MIT, in `LICENSE` e nel campo `license` (oggi `UNLICENSED`)
-- [ ] Completare i `package.json`: descrizione, parole chiave, `engines`, `files`, URL del repository
+- [x] Completare i `package.json`: descrizione, parole chiave, `engines`, `files`, URL del repository
 - [x] Rinominare pacchetti e cartelle in base ai nuovi nomi
 - [x] Togliere `.DS_Store` da git e aggiungerlo a `.gitignore`, insieme a `coverage`
 - [ ] Spostare gli `index.ts` dimostrativi in una cartella `example`
