@@ -46,22 +46,6 @@ void (
                     }
                 )
 
-                // Attendo che finisca l'handshake
-                await new Promise<void>(
-                    (resolve) => {
-                        const interval = setInterval(
-                            () => {
-                                if(socket.status !== 'open')
-                                    return;
-
-                                clearInterval(interval);
-                                resolve();
-                            },
-                        100);
-                    }
-                )
-
-
                 console.log('[Server] Emitted event "echo" with', { from: 'Server' });
 
                 await socket.emit('echo', { from: 'Server' },

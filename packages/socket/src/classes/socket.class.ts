@@ -56,17 +56,17 @@ export default class Socket extends Connection {
      * @param data I dati inviati dal client
      */
     protected receiveHandshake(data: any): void {
+        // L'handshake è terminato in tempo
+        clearTimeout(this.timer);
+
+        // Salvo i dati e aggiorno lo stato prima di sollevare l'evento, in modo che gli handler possano già usare il socket
+        this.handshake = data;
+        this._status = 'open';
+
         // Sollevo l'evento
         this.raise('handshake', data);
 
-        // Salvo l'handshake nell'istanza
-        this.handshake = data;
-
-        // Aggiorno lo stato
-        this._status = 'open';
-
-        // Annullo il timeout dell'handshake e avvio il ping per controllare la stabilità della connessione
-        clearTimeout(this.timer);
+        // Avvio il ping per controllare la stabilità della connessione
         this.sendPing();
     }
 
