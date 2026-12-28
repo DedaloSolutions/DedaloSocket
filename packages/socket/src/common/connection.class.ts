@@ -196,23 +196,24 @@ export default abstract class Connection {
      */
     protected receive(data: Buffer): void {
         this.reader!.push(data);
-        this.receiveFrames().catch((error) => this.fail(error));
+        this.receiveFrames();
     }
 
     /**
      * Funzione di supporto interna
-     * Gestisce tutti i frame disponibili; Un errore in uno di essi non impedisce la lettura dei successivi
+     * Gestisce tutti i frame disponibili; Un errore in uno di essi non impedisce la lettura dei successivi.
+     * La lettura è sincrona e non attende gli handler, altrimenti uno lento bloccherebbe i messaggi successivi
      */
-    private async receiveFrames(): Promise<void> {
+    private receiveFrames(): void {
         // Dopo la chiusura i dati vengono ignorati
         while(this._status !== 'closed') {
-            const frame = this.reader!.next();
-
-            if(frame === null)
-                return;
-
             try {
-                await this.receiveFrame(frame);
+                const frame = this.reader!.next();
+
+                if(frame === null)
+                    return;
+
+                this.receiveFrame(frame);
             } catch (error) {
                 this.fail(error as Error);
             }
@@ -243,7 +244,7 @@ export default abstract class Connection {
      * Gestisce un frame
      * @param frame Il frame ricevuto
      */
-    private async receiveFrame({ opcode, payload }: Pick<Frame, 'opcode' | 'payload'>): Promise<void> {
+    private receiveFrame({ opcode, payload }: Pick<Frame, 'opcode' | 'payload'>): void {
         // Gestione dei frame in base all'opcode
         switch(opcode) {
             case OPCODE.TEXT:
@@ -258,12 +259,12 @@ export default abstract class Connection {
                     return;
                 }
 
-                await this.receiveMessage(payload);
+                this.receiveMessage(payload);
                 break;
 
             case OPCODE.PING:
                 // La richiesta è di tipo 'Ping', rispondo con un 'Pong' con lo stesso payload
-                await this.send(OPCODE.PONG, payload);
+                this.send(OPCODE.PONG, payload).catch((error) => this.fail(error));
                 break;
 
             case OPCODE.PONG:
@@ -280,7 +281,7 @@ export default abstract class Connection {
                 const reason = payload.subarray(2).toString('utf-8');
 
                 // Invio un pacchetto di chiusura con le stesse informazioni e termino la connessione TCP
-                await this.shutdown(code, reason, 0);
+                this.shutdown(code, reason, 0).catch((error) => this.fail(error));
                 break;
             }
 
@@ -294,7 +295,7 @@ export default abstract class Connection {
      * Gestisce un messaggio ricevuto dopo l'handshake
      * @param message Il messaggio ricevuto
      */
-    private async receiveMessage(message: Buffer): Promise<void> {
+    private receiveMessage(message: Buffer): void {
         // Il primo byte contiene il tipo di messaggio
         switch(message[0]) {
             case MESSAGE.PING:
@@ -306,7 +307,7 @@ export default abstract class Connection {
                 break;
 
             case MESSAGE.REQUEST:
-                await this.receiveRequest(message);
+                this.receiveRequest(message);
                 break;
 
             case MESSAGE.RESPONSE:
@@ -321,10 +322,10 @@ export default abstract class Connection {
 
     /**
      * Funzione di supporto interna
-     * Richiama gli handler dell'evento richiesto e, se necessario, invia la risposta
+     * Legge una richiesta e avvia gli handler del suo evento
      * @param message Il messaggio ricevuto
      */
-    private async receiveRequest(message: Buffer): Promise<void> {
+    private receiveRequest(message: Buffer): void {
         const { id, eventName, payload: rawPayload } = decodeRequest(message);
 
         // Mi assicuro che non sia un evento gestito dalla classe
@@ -333,8 +334,17 @@ export default abstract class Connection {
             return;
         }
 
-        const payload = decodeData(rawPayload);
+        this.runHandlers(id, eventName, decodeData(rawPayload)).catch((error) => this.fail(error));
+    }
 
+    /**
+     * Funzione di supporto interna
+     * Richiama gli handler di un evento e, se necessario, invia la risposta
+     * @param id L'id della richiesta; 0 se la risposta non è richiesta
+     * @param eventName Il nome dell'evento
+     * @param payload Il dato ricevuto con l'evento
+     */
+    private async runHandlers(id: number, eventName: string, payload: any): Promise<void> {
         // Se un handler fallisce, l'errore completo resta locale: chi attende la risposta sa solo che la richiesta non è riuscita
         let response: Buffer;
 
