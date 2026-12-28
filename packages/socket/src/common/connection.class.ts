@@ -405,21 +405,9 @@ export default abstract class Connection {
 
         return new Promise<void>(
             (resolve, reject) => {
-                // Scrivo il frame, verificando se il buffer del socket è pieno
-                const hasCapacity = socket.write(encodeFrame(opcode, payload, this.masked),
-                    (err) => {
-                        // Se è presente un errore, lo sollevo nella promise
-                        if(err != undefined)
-                            reject(err);
-                    }
-                );
-
-                if(!hasCapacity)
-                    // Attendo che il buffer si svuoti prima di terminare la promise
-                    socket.once('drain', () => resolve());
-                else
-                    // Termino la promise
-                    resolve();
+                // La promise termina quando il frame è stato consegnato al sistema operativo.
+                // Se la connessione cade il callback riceve un errore, mentre l'evento "drain" non arriverebbe mai
+                socket.write(encodeFrame(opcode, payload, this.masked), (error) => error != undefined ? reject(error) : resolve());
             }
         );
     }
