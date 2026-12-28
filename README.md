@@ -14,9 +14,14 @@ A WebSocket server and two clients (Node.js and browser) written from scratch in
 
 ## Quick start
 
+The packages are not on the npm registry. Install the ones you need from the files attached to a [release](https://github.com/DedaloSolutions/DedaloSocket/releases), replacing `0.0.1` with the version you want:
+
 ```sh
-npm install @dedalosolutions/socket          # server and Node.js client
-npm install @dedalosolutions/socket-client   # browser client
+# Server and Node.js client
+npm install https://github.com/DedaloSolutions/DedaloSocket/releases/download/v0.0.1/dedalosolutions-socket-0.0.1.tgz
+
+# Browser client
+npm install https://github.com/DedaloSolutions/DedaloSocket/releases/download/v0.0.1/dedalosolutions-socket-client-0.0.1.tgz
 ```
 
 Server:

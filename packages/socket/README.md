@@ -4,8 +4,10 @@ A WebSocket server and Node.js client written from scratch, without runtime depe
 
 > This is an **educational project**. In production use [`ws`](https://github.com/websockets/ws) or [Socket.IO](https://socket.io). It is **not compatible** with Socket.IO.
 
+The package is not on the npm registry. Install the file attached to a [release](https://github.com/DedaloSolutions/DedaloSocket/releases), replacing `0.0.1` with the version you want:
+
 ```sh
-npm install @dedalosolutions/socket
+npm install https://github.com/DedaloSolutions/DedaloSocket/releases/download/v0.0.1/dedalosolutions-socket-0.0.1.tgz
 ```
 
 It requires Node.js 22 or later, and works with both `import` and `require`.
