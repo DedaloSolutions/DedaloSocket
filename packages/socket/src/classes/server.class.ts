@@ -92,13 +92,8 @@ export default class Server {
      * @param data Il parametro da passare agli handler
      */
     private raise(type: 'connection', [uuid, client, handshakeData]: [string, Socket, any]): void {
-        // Estrapolo gli handlers del tipo specificato
-        const handlers = (this.handlers[type] ?? []);
-
-        // Per ogni handler, lo richiamo con il testo specificato
-        for(const handler of handlers) {
-            // Richiamo l'handler
-            void handler.call(undefined, ...[uuid, client, handshakeData]);
-        }
+        // Un errore in un handler viene notificato con l'evento "error" del socket e non impedisce di richiamare gli altri
+        for(const handler of this.handlers[type] ?? [])
+            client.guard(() => handler(uuid, client, handshakeData));
     }
 }

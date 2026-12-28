@@ -9,7 +9,8 @@ export const MESSAGE = {
     PING: 0,
     PONG: 1,
     REQUEST: 2,
-    RESPONSE: 3
+    RESPONSE: 3,
+    FAILURE: 4
 } as const;
 
 /**
@@ -35,10 +36,10 @@ export function concat(...parts: Array<Uint8Array | number[]>): Uint8Array<Array
 
 /**
  * Converte un dato in un Uint8Array contenente il suo JSON
- * @param data Il dato da codificare
+ * @param data Il dato da codificare; undefined, che non è rappresentabile, diventa null
  */
 export function encodeData(data: any): Uint8Array<ArrayBuffer> {
-    return new TextEncoder().encode(JSON.stringify(data));
+    return new TextEncoder().encode(JSON.stringify(data) ?? 'null');
 }
 
 /**
@@ -106,4 +107,13 @@ export function decodeResponse(message: Uint8Array): { id: number, payload: Uint
     assertLength(message, 2);
 
     return { id: message[1], payload: message.subarray(2) };
+}
+
+/**
+ * Costruisce la risposta ad una richiesta il cui handler è fallito: tipo (1 byte), id della richiesta (1 byte).
+ * Non contiene dettagli sull'errore, che potrebbero rivelare informazioni interne
+ * @param id L'id della richiesta alla quale si risponde
+ */
+export function encodeFailure(id: number): Uint8Array<ArrayBuffer> {
+    return concat([MESSAGE.FAILURE, id]);
 }

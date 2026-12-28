@@ -19,7 +19,7 @@ Nei primi due casi un client remoto può terminare il processo del server.
   - Gestire gli errori di `receive()`, chiudendo la connessione con un codice adeguato (1002 o 1007)
   - Usare una `Map` per gli handler, in tutte e tre le classi
   - Applicare la stessa gestione degli errori ai due client **[L]**
-- [ ] **[R] Un errore in un handler dell'utente fa cadere il server.** Va intercettato e notificato con l'evento `error`. Decidere cosa riceve chi attende una risposta: oggi il protocollo non prevede risposte di errore.
+- [x] **[R] Un errore in un handler dell'utente fa cadere il server.** Va intercettato e notificato con l'evento `error`. Decidere cosa riceve chi attende una risposta: oggi il protocollo non prevede risposte di errore.
 - [ ] **[R] I messaggi divisi in più pacchetti TCP non vengono ricomposti.** Socket e Client Node (qui **[L]**) presumono che ogni evento `data` contenga frame completi. Serve un buffer che accumuli i dati fino al frame intero.
 - [ ] **[R] I messaggi del server da 64 KB in su sono corrotti.** In `send()` di Socket la lunghezza usa `>>`, che lavora su 32 bit: per 70.006 byte invia `0001117600011176`. Usare `writeBigUInt64BE`, come già fa il Client Node.
 - [ ] **[L] Nessun limite alla dimensione dei messaggi.** Aggiungere `maxPayload` insieme al buffer del punto precedente, altrimenti un client può esaurire la memoria.

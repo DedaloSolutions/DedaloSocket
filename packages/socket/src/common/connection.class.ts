@@ -1,7 +1,8 @@
 import { Duplex } from 'stream';
 import { OPCODE, decodeFrame, encodeFrame } from './frame';
-import { MESSAGE, RESERVED_EVENTS, decodeData, decodeRequest, decodeResponse, encodeData, encodeRequest, encodeResponse } from './message';
+import { MESSAGE, RESERVED_EVENTS, decodeData, decodeRequest, decodeResponse, encodeData, encodeFailure, encodeRequest, encodeResponse } from './message';
 import ProtocolError from './protocol-error';
+import toError from './to-error';
 
 export type Status = 'connecting' | 'handshake' | 'open' | 'closing' | 'closed';
 
@@ -248,6 +249,7 @@ export default abstract class Connection {
                 break;
 
             case MESSAGE.RESPONSE:
+            case MESSAGE.FAILURE:
                 this.receiveResponse(message);
                 break;
 
@@ -272,27 +274,40 @@ export default abstract class Connection {
 
         const payload = decodeData(rawPayload);
 
-        // Dichiaro la variabile che conterrà il risultato: vale il primo handler che ne restituisce uno
-        let result: any;
+        // Se un handler fallisce, l'errore completo resta locale: chi attende la risposta sa solo che la richiesta non è riuscita
+        let response: Buffer;
 
-        for(const handler of this.handlers.get(eventName) ?? []) {
-            // Richiamo l'handler
-            const handlerResult = await handler.call(undefined, payload);
+        try {
+            // Vale il risultato del primo handler che ne restituisce uno
+            let result: any;
 
+            for(const handler of this.handlers.get(eventName) ?? []) {
+                // Richiamo l'handler
+                const handlerResult = await handler.call(undefined, payload);
+
+                if(result === undefined)
+                    result = handlerResult;
+            }
+
+            // Se l'id è 0 la risposta non è richiesta
+            if(id === 0)
+                return;
+
+            // Se non è presente una risposta
             if(result === undefined)
-                result = handlerResult;
+                this.raise('error', new Error(`No handler returns a value for event ${eventName}, that requires a response.`));
+
+            response = encodeResponse(id, result);
+        } catch (error) {
+            this.raise('error', toError(error));
+
+            if(id === 0)
+                return;
+
+            response = encodeFailure(id);
         }
 
-        // Se l'id è 0 la risposta non è richiesta
-        if(id === 0)
-            return;
-
-        // Se non è presente una risposta
-        if(result === undefined)
-            this.raise('error', new Error(`No handler returns a value for event ${eventName}, that requires a response.`));
-
-        // Invio la risposta
-        await this.send(OPCODE.BINARY, encodeResponse(id, result ?? null));
+        await this.send(OPCODE.BINARY, response);
     }
 
     /**
@@ -311,7 +326,7 @@ export default abstract class Connection {
             return;
         }
 
-        resolve(decodeData(payload));
+        resolve(message[0] === MESSAGE.FAILURE ? new Error('The remote handler failed') : decodeData(payload));
     }
 
     /**
@@ -390,6 +405,9 @@ export default abstract class Connection {
         // Ottengo un id univoco; 0 se non è presente un callback
         const id = (callback == undefined) ? 0 : this.requestId;
 
+        // Costruisco il messaggio prima di registrare la richiesta, perché il payload potrebbe non essere convertibile in JSON
+        const message = encodeRequest(id, eventName, payload);
+
         // Se è presente un callback
         if(callback != undefined) {
             // Incremento il requestId fino a 255, evitando lo 0
@@ -402,7 +420,7 @@ export default abstract class Connection {
                     delete this.pendingRequests[id];
 
                     // Richiamo il callback con un'errore
-                    void callback.call(undefined, new Error('Timeout'));
+                    this.guard(() => callback(new Error('Timeout')));
                 },
             requestTimeout);
 
@@ -412,12 +430,12 @@ export default abstract class Connection {
                 clearTimeout(timeout);
 
                 // Richiamo il callback con la risposta
-                void callback.call(undefined, response);
+                this.guard(() => callback(response));
             };
         }
 
         // Invio il frame
-        return this.send(OPCODE.BINARY, encodeRequest(id, eventName, payload));
+        return this.send(OPCODE.BINARY, message);
     }
 
     /**
@@ -460,6 +478,22 @@ export default abstract class Connection {
 
     /**
      * Funzione di supporto interna
+     * Richiama del codice fornito dall'utente, notificando gli errori con l'evento "error" invece di propagarli
+     * @internal
+     * @param run La funzione da eseguire, che può restituire una promise
+     */
+    public guard(run: () => any): void {
+        const notify = (error: unknown) => this.raise('error', toError(error));
+
+        try {
+            Promise.resolve(run()).catch(notify);
+        } catch (error) {
+            notify(error);
+        }
+    }
+
+    /**
+     * Funzione di supporto interna
      * Solleva un'evento richiamando tutti gli handler ad esso associati
      * @param type Il tipo di evento
      * @param data Il parametro da passare agli handler
@@ -468,7 +502,18 @@ export default abstract class Connection {
     protected raise(type: 'error', data: Error): void;
     protected raise(type: 'close', data: { code: number, reason: string }): void;
     protected raise(type: string, data: any): void {
-        for(const handler of this.handlers.get(type) ?? [])
-            handler(data);
+        for(const handler of this.handlers.get(type) ?? []) {
+            if(type !== 'error') {
+                this.guard(() => handler(data));
+                continue;
+            }
+
+            // Un errore nell'evento "error" non può essere notificato con lo stesso evento, che si ripeterebbe all'infinito
+            try {
+                Promise.resolve(handler(data)).catch((error) => process.emitWarning(toError(error)));
+            } catch (error) {
+                process.emitWarning(toError(error));
+            }
+        }
     }
 }

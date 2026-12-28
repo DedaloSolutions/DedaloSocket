@@ -1,5 +1,6 @@
-import { MESSAGE, RESERVED_EVENTS, concat, decodeData, decodeRequest, decodeResponse, encodeData, encodeRequest, encodeResponse } from '../common/message';
+import { MESSAGE, RESERVED_EVENTS, concat, decodeData, decodeRequest, decodeResponse, encodeData, encodeFailure, encodeRequest, encodeResponse } from '../common/message';
 import ProtocolError from '../common/protocol-error';
+import toError from '../common/to-error';
 
 export default class Client {
     private heartbeatInterval: number = (5 * 1000) + 500;  // L'intervallo nel quale il server manda un ping + l'intervallo di trasporto dal client al server
@@ -212,6 +213,9 @@ export default class Client {
         // Ottengo un id univoco
         const id = (callback == undefined) ? 0 : this.requestId;
 
+        // Costruisco il messaggio prima di registrare la richiesta, perché il payload potrebbe non essere convertibile in JSON
+        const message = encodeRequest(id, eventName, payload);
+
         // Se è presente un callback
         if(callback != undefined) {
             // Incremento il requestId fino a 255, evitando lo zero
@@ -224,7 +228,7 @@ export default class Client {
                     delete this.pendingRequests[id];
 
                     // Richiamo il callback con un errore di timeout
-                    callback(new Error('Timeout'));
+                    this.guard(() => callback(new Error('Timeout')));
                 },
             requestTimeout);
 
@@ -234,12 +238,12 @@ export default class Client {
                 clearTimeout(timeout);
 
                 // Richiamo il callback con la risposta
-                callback(response);
+                this.guard(() => callback(response));
             };
         }
 
         // Invio il messaggio
-        this.socket.send(encodeRequest(id, eventName, payload));
+        this.socket.send(message);
     }
 
     /**
@@ -310,6 +314,7 @@ export default class Client {
                 break;
 
             case MESSAGE.RESPONSE:
+            case MESSAGE.FAILURE:
                 this.receiveResponse(message);
                 break;
 
@@ -332,20 +337,36 @@ export default class Client {
 
         const payload = decodeData(rawPayload);
 
-        // Dichiaro la variabile che conterrà il risultato: vale il primo handler che ne restituisce uno
-        let result: any;
+        // Se un handler fallisce, l'errore completo resta locale: chi attende la risposta sa solo che la richiesta non è riuscita
+        let response: Uint8Array<ArrayBuffer>;
 
-        for(const handler of this.handlers.get(eventName) ?? []) {
-            // Richiamo l'handler
-            const handlerResult = await handler.call(undefined, payload);
+        try {
+            // Vale il risultato del primo handler che ne restituisce uno
+            let result: any;
 
-            if(result === undefined)
-                result = handlerResult;
+            for(const handler of this.handlers.get(eventName) ?? []) {
+                // Richiamo l'handler
+                const handlerResult = await handler.call(undefined, payload);
+
+                if(result === undefined)
+                    result = handlerResult;
+            }
+
+            // Se l'id è 0 la risposta non è richiesta
+            if(id === 0)
+                return;
+
+            response = encodeResponse(id, result);
+        } catch (error) {
+            this.raise('error', toError(error));
+
+            if(id === 0)
+                return;
+
+            response = encodeFailure(id);
         }
 
-        // Se l'id è diverso da 0 è richiesta la risposta
-        if(id !== 0)
-            this.socket!.send(encodeResponse(id, result ?? null));
+        this.socket!.send(response);
     }
 
     /**
@@ -362,7 +383,7 @@ export default class Client {
         if(resolve == undefined)
             throw new Error(`Received a response for id ${id} but no pending request was found`);
 
-        resolve(decodeData(payload));
+        resolve(message[0] === MESSAGE.FAILURE ? new Error('The remote handler failed') : decodeData(payload));
     }
 
 
@@ -414,6 +435,21 @@ export default class Client {
 
     /**
      * Funzione di supporto interna
+     * Richiama del codice fornito dall'utente, notificando gli errori con l'evento "error" invece di propagarli
+     * @param run La funzione da eseguire, che può restituire una promise
+     */
+    private guard(run: () => any): void {
+        const notify = (error: unknown) => this.raise('error', toError(error));
+
+        try {
+            Promise.resolve(run()).catch(notify);
+        } catch (error) {
+            notify(error);
+        }
+    }
+
+    /**
+     * Funzione di supporto interna
      * Solleva un'evento richiamando tutti gli handler ad esso associati
      * @param type Il tipo di evento
      * @param data Il parametro da passare agli handler
@@ -422,7 +458,20 @@ export default class Client {
     private raise(type: 'error', data: Event | Error): void;
     private raise(type: 'close', data: CloseEvent): void;
     private raise(type: 'open' | 'error' | 'close', data?: any): void {
-        for(const handler of this.handlers.get(type) ?? [])
-            handler(data);
+        for(const handler of this.handlers.get(type) ?? []) {
+            if(type !== 'error') {
+                this.guard(() => handler(data));
+                continue;
+            }
+
+            // Un errore nell'evento "error" non può essere notificato con lo stesso evento, che si ripeterebbe all'infinito
+            try {
+                // eslint-disable-next-line no-console
+                Promise.resolve(handler(data)).catch((error) => console.error(error));
+            } catch (error) {
+                // eslint-disable-next-line no-console
+                console.error(error);
+            }
+        }
     }
 }

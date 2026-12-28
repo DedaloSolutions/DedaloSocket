@@ -7,7 +7,8 @@ export const MESSAGE = {
     PING: 0,
     PONG: 1,
     REQUEST: 2,
-    RESPONSE: 3
+    RESPONSE: 3,
+    FAILURE: 4
 } as const;
 
 /**
@@ -17,10 +18,10 @@ export const RESERVED_EVENTS = ['handshake', 'open', 'error', 'close', '*'];
 
 /**
  * Converte un dato in un Buffer contenente il suo JSON
- * @param data Il dato da codificare
+ * @param data Il dato da codificare; undefined, che non è rappresentabile, diventa null
  */
 export function encodeData(data: any): Buffer {
-    return Buffer.from(JSON.stringify(data), 'utf-8');
+    return Buffer.from(JSON.stringify(data) ?? 'null', 'utf-8');
 }
 
 /**
@@ -89,4 +90,13 @@ export function decodeResponse(message: Buffer): { id: number, payload: Buffer }
     assertLength(message, 2);
 
     return { id: message.readUInt8(1), payload: message.subarray(2) };
+}
+
+/**
+ * Costruisce la risposta ad una richiesta il cui handler è fallito: tipo (1 byte), id della richiesta (1 byte).
+ * Non contiene dettagli sull'errore, che potrebbero rivelare informazioni interne
+ * @param id L'id della richiesta alla quale si risponde
+ */
+export function encodeFailure(id: number): Buffer {
+    return Buffer.from([MESSAGE.FAILURE, id]);
 }
