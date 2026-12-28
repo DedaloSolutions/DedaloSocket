@@ -86,7 +86,7 @@ export default class Client {
                     // Se è presente un timeout di riconnessione e la disconnessione non è richiesta dal client
                     if(this.reconnectTimeout != undefined)
                         // Imposto il timeout per la riconnessione
-                        setTimeout(() => this.connect(), this.reconnectTimeout!);
+                        setTimeout(() => this.connect().catch(() => { /* L'errore è già notificato dall'evento "error" */ }), this.reconnectTimeout!);
 
                     // Sollevo l'evento
                     this.raise('close', event);
