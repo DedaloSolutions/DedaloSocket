@@ -161,6 +161,8 @@ To see it working, run `npm run example -w packages/socket` and, in another term
 
 The tests also check the protocol against [`ws`](https://github.com/websockets/ws), which is only a development dependency.
 
+To publish a release, set the same version in the `package.json` of both packages, commit, then push a tag with that version (for example `v0.0.1`): a GitHub Action builds the packages and attaches them to the release.
+
 ## License
 
 [MIT](LICENSE)

@@ -1,0 +1,41 @@
+name: Release
+
+# With a tag (v1.2.3) the packages are built, checked and attached to a new release
+on:
+  push:
+    tags: [ 'v*' ]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Check that the tag matches the version of both packages
+        run: |
+          for PACKAGE in socket socket-client; do
+            VERSION=$(node -p "require('./packages/$PACKAGE/package.json').version")
+
+            if [ "$GITHUB_REF_NAME" != "v$VERSION" ]; then
+              echo "The tag $GITHUB_REF_NAME does not match the version $VERSION of $PACKAGE" >&2
+              exit 1
+            fi
+          done
+
+      - run: npm ci
+
+      # Lint, tests, compilation, obfuscation and check on the packed files
+      - run: npm run build
+
+      - run: npm pack --workspaces
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" ./*.tgz --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
