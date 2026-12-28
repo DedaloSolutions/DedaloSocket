@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import net from 'net';
 import tls from 'tls';
+import { OPCODE, decodeFrame, encodeFrame } from '../common/frame';
 
 export default class Client {
     private socket?: tls.TLSSocket | net.Socket;
@@ -230,19 +231,7 @@ export default class Client {
                 payload.writeUInt16BE(code, 0); // Inserisco il codice di chiusura
                 reasonBuffer.copy(payload, 2); // Inserisco la ragione della chiusura
 
-                // Calcolo la lunghezza del payload
-                const payloadLength = payload.length;
-                const lengthByte = payloadLength < 126 ? payloadLength : payloadLength < 65536 ? 126 : 127;
-
-                // Costruisco l'header WebSocket
-                const header = lengthByte === 126
-                    ? Buffer.from([ 0x88, 126, (payloadLength >> 8) & 0xff, payloadLength & 0xff ])
-                    : lengthByte === 127
-                    ? Buffer.from([ 0x88, 127, 0, 0, 0, 0, 0, 0, (payloadLength >> 8) & 0xff, payloadLength & 0xff ])
-                    : Buffer.from([ 0x88, payloadLength ]);
-
-                // Unisco header e payload
-                const frame = Buffer.concat([ header, payload ]);
+                const frame = encodeFrame(OPCODE.CLOSE, payload);
 
                 // Invio il frame
                 this.socket.write(frame);
@@ -372,53 +361,17 @@ export default class Client {
             return;
 
 
-        // Il primo byte contiene il bit di FIN e l'opcode
-        const firstByte = rawData[0];
-        const fin = (firstByte & 0x80) !== 0; // Ottengo il bit di FIN (1 se è un frame finale)
-        const opcode = firstByte & 0x0F; // Estraggo l'opcode (gli ultimi 4 bit)
-
-        // Il secondo byte contiene il bit di MASK e la lunghezza del payload
-        const secondByte = rawData[1];
-        const masked = (secondByte & 0x80) !== 0; // Ottengo il bit di MASK (1 se il payload è mascherato)
-        let payloadLength = secondByte & 0x7F; // Estraggo la lunghezza del payload (ultimi 7 bit)
-
-        let offset = 2;
-
-        // Determino la lunghezza effettiva del payload
-        if (payloadLength === 126) {
-            payloadLength = rawData.readUInt16BE(offset);
-            offset += 2;
-        } else if (payloadLength === 127) {
-            payloadLength = Number(rawData.readBigUInt64BE(offset)); // Uso BigInt per evitare shifting
-            offset += 8;
-        }
-
-        // Estraggo la maschera se presente
-        const maskKey = masked ? rawData.slice(offset, offset + 4) : Buffer.alloc(0);
-        if(masked)
-            offset += 4;
-
-        // Estraggo il payload
-        let data = rawData.slice(offset, offset + payloadLength);
-
-        // Se la maschera è presente, la applico al payload
-        if(masked) {
-            const unmaskedPayload = Buffer.alloc(data.length);
-
-            for(let i=0; i<data.length; i++)
-                unmaskedPayload[i] = data[i] ^ maskKey[i % 4];
-
-            data = unmaskedPayload;
-        }
+        // Leggo il primo frame disponibile
+        const { opcode, payload: data, size } = decodeFrame(rawData);
 
         // Gestione dei frame in base all'opcode
         switch (opcode) {
-            case 0x1: // Text
+            case OPCODE.TEXT: // Text
                 // Non sono previsti messaggi di tipo testuale: loggo un'errore
                 this.raise('error', new Error('Received non-standard text message: ' + data.toString('utf-8')))
                 break;
 
-            case 0x2: { // Binary
+            case OPCODE.BINARY: { // Binary
                 // Se sto aspettando l'handshake del server
                 if(this._status === 'handshake') {
                     // Ottengo la frequenza con il quale il server invia i ping
@@ -557,16 +510,16 @@ export default class Client {
                 break;
             }
 
-            case 0x9:
+            case OPCODE.PING:
                 // La richiesta è di tipo 'Ping', rispondo con un 'Pong' con lo stesso payload
                 this.send('pong', data);
                 break;
 
-            case 0xA:
+            case OPCODE.PONG:
 
                 break;
 
-            case 0x8: {
+            case OPCODE.CLOSE: {
                 // La richiesta è di tipo 'Close': se sto già procedendo alla chiusura
                 if(this._status === 'closing')
                     // Ignoro il pacchetto
@@ -592,9 +545,9 @@ export default class Client {
         }
 
         // Se sono disponibili ulteriori dati nel buffer in arrivo
-        if(rawData.length > offset + payloadLength)
+        if(rawData.length > size)
             // Richiamo la funzione in modo ricorsivo, ignorando il buffer che verrà gestito in questa chiamata
-            this.receive(rawData.subarray(offset + payloadLength));
+            this.receive(rawData.subarray(size));
     }
 
     /**
@@ -619,62 +572,27 @@ export default class Client {
         switch(type) {
             case 'text':
                 payload = Buffer.from(data as string, 'utf-8');
-                opcode = 0x1;
+                opcode = OPCODE.TEXT;
                 break;
 
             case 'binary':
                 payload = data as Buffer;
-                opcode = 0x2;
+                opcode = OPCODE.BINARY;
                 break;
 
             case 'ping':
                 payload = data as Buffer;
-                opcode = 0x9;
+                opcode = OPCODE.PING;
                 break;
 
             case 'pong':
                 payload = data as Buffer;
-                opcode = 0xA;
+                opcode = OPCODE.PONG;
                 break;
         }
 
-
-        // Calcolo la lunghezza del payload
-        let payloadLength: Buffer;
-
-        if(payload.length <= 125) {
-            payloadLength = Buffer.from([0x80 | payload.length]);
-        } else if(payload.length <= 65535) {
-            payloadLength = Buffer.concat([
-                Buffer.from([0x80 | 126]),
-                Buffer.alloc(2)
-            ]);
-
-            payloadLength.writeUInt16BE(payload.length, 1);
-        } else {
-            payloadLength = Buffer.concat([
-                Buffer.from([0x80 | 127]),
-                Buffer.alloc(8)
-            ]);
-
-            payloadLength.writeBigUInt64BE(BigInt(payload.length), 1);
-        }
-
-        // Applico una maschera al payload
-        const mask = crypto.randomBytes(4);
-        const maskedPayload = Buffer.alloc(payload.length);
-
-        for (let i = 0; i < payload.length; i++)
-            maskedPayload[i] = payload[i] ^ mask[i % 4];
-
-
-        // Unisco tutte le informazioni per creare il frame da inviare
-        const frame = Buffer.concat([
-            Buffer.from([ 0x80 | opcode ]),      // BIT di FIN, indica che questo non è l'ultimo messaggio + OPCODE, indica il tipo del messaggio (text, binary, ping, pong)
-            payloadLength,                       // La lunghezza del payload
-            mask,                                // La maschera applicata al payload
-            maskedPayload                        // Il payload mascherato
-        ]);
+        // Costruisco il frame; i client devono mascherare il payload
+        const frame = encodeFrame(opcode, payload, true);
 
         // Scrivo il frame sul socket
         return new Promise<void>(
