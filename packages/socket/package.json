@@ -1,22 +1,23 @@
 {
   "name": "@dedalosolutions/socket",
   "version": "0.0.1",
-  "main": "./cjs/index.js",
-  "module": "./esm/index.js",
-  "types": "./esm/index.d.ts",
+  "main": "./dist/cjs/index.js",
+  "module": "./dist/esm/index.js",
+  "types": "./dist/esm/index.d.ts",
   "exports": {
-    "import": "./esm/index.js",
-    "require": "./cjs/index.js"
+    "import": "./dist/esm/index.js",
+    "require": "./dist/cjs/index.js"
   },
   "scripts": {
     "test": "jest --runInBand",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
-    "compile": "npm run compile:cjs && npm run compile:esm",
-    "compile:esm": "tsc --project tsconfig.esm.json",
+    "compile": "npm run clean && npm run compile:cjs && npm run compile:esm",
+    "compile:esm": "tsc --project tsconfig.esm.json && node ../../ci/esm.mjs",
     "compile:cjs": "tsc --project tsconfig.cjs.json",
     "obfuscate": "javascript-obfuscator dist -o dist --target node",
-    "build": "npm run lint && npm run test && npm run compile && npm run obfuscate"
+    "build": "npm run lint && npm run test && npm run compile && npm run obfuscate",
+    "clean": "node -e \"fs.rmSync('dist', { recursive: true, force: true })\""
   },
   "keywords": [],
   "author": "Elia Ravera",
@@ -42,5 +43,8 @@
   "bugs": {
     "url": "https://github.com/DedaloSolutions/WebsocketServer/issues"
   },
-  "homepage": "https://github.com/DedaloSolutions/WebsocketServer#readme"
+  "homepage": "https://github.com/DedaloSolutions/WebsocketServer#readme",
+  "files": [
+    "dist"
+  ]
 }

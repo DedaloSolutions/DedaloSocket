@@ -6,8 +6,10 @@
   ],
   "scripts": {
     "compile": "npm run compile --workspaces",
-    "lint": "npm run lint --workspaces",
-    "test": "npm run test --workspaces"
+    "lint": "eslint .",
+    "test": "npm run test --workspaces",
+    "test:package": "node ./ci/package.mjs",
+    "build": "npm run build --workspaces && npm run test:package"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

@@ -51,7 +51,7 @@ Nei primi due casi un client remoto può terminare il processo del server.
 
 ## 4. Build e strumenti
 
-- [ ] **[R] Il pacchetto ESM non funziona:** l'import fallisce con `ERR_MODULE_NOT_FOUND`, perché mancano le estensioni `.js` e un `package.json` con `"type": "module"` in `dist/esm`. Dedalo Server risolve con `ci/esm.ts`
+- [x] **[R] Il pacchetto ESM non funziona:** l'import fallisce con `ERR_MODULE_NOT_FOUND`, perché mancano le estensioni `.js` e un `package.json` con `"type": "module"` in `dist/esm`. Dedalo Server risolve con `ci/esm.ts`
 - [x] **[R] ESLint non analizza alcun file:** `eslint.config.mjs` usa il vecchio formato. Riscriverlo in formato flat
 - [ ] **[R] Dipendenze di sviluppo vulnerabili:** 19 segnalazioni di `npm audit` per pacchetto, di cui 2 critiche. Ripetere il controllo dopo la pulizia
 - [ ] **Rimandato:** offuscamento (`javascript-obfuscator` e script `obfuscate`). Per ora resta: non rimuoverlo senza conferma
@@ -66,7 +66,7 @@ Oggi c'è solo un "Hello world", con copertura allo 0%.
 - [ ] Lettura e scrittura dei frame: lunghezze 125, 126, 65535 e 65536, maschera, dati ricevuti un byte alla volta
 - [ ] Integrazione server con Client Node e Client browser: eventi, risposte, timeout, ping, riconnessione
 - [ ] Interoperabilità a livello di protocollo con la libreria `ws`, solo come dipendenza di sviluppo
-- [ ] Prova del pacchetto compilato, con `import` e `require`
+- [x] Prova del pacchetto compilato, con `import` e `require`
 
 ## 6. Pubblicazione open source
 
