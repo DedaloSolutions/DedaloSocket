@@ -88,6 +88,19 @@ describe('Riconnessione del Client Node',
             }
         );
 
+        test('Si può riaprire la connessione subito dopo averla chiusa',
+            async () => {
+                await open();
+
+                for(let i = 0; i < 5; i++) {
+                    await client.disconnect(1000, '', 0);
+                    await client.connect(server.url);
+                    await sleep(5);
+                    expect(client.status).toBe('open');
+                }
+            }
+        );
+
         test('Se il server non risponde alla chiusura la connessione caduta viene ripristinata',
             async () => {
                 (client as any).heartbeatInterval = 1;

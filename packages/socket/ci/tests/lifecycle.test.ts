@@ -76,6 +76,7 @@ describe('Connessioni interrotte',
                 server = await startServer();
                 const peer = await openRaw(server.port);
                 const socket = await server.connection();
+                const tcp = (socket as any).socket;
                 const closed: any[] = [];
                 socket.on('close', (data) => { closed.push(data); });
 
@@ -86,7 +87,7 @@ describe('Connessioni interrotte',
 
                 await within(socket.disconnect(1000, 'fine', 0), 'in attesa di disconnect');
                 await until(() => closed.length === 1, 'in attesa dell\'evento close', 300);
-                await until(() => (socket as any).socket.destroyed, 'in attesa della chiusura TCP', 1500);
+                await until(() => tcp.destroyed, 'in attesa della chiusura TCP', 1500);
             }
         );
 

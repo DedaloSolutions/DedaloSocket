@@ -156,6 +156,9 @@ export default abstract class Connection {
         // Aggiorno lo stato
         this._status = 'closed';
 
+        // Gli eventi che il socket solleverà da ora in poi non devono riguardare un'eventuale nuova connessione
+        this.socket = undefined;
+
         // Chiudo la connessione dopo l'invio dei dati in sospeso; Se l'altro lato non collabora, la interrompo
         const timeout = setTimeout(() => socket.destroy(), TCP_CLOSE_TIMEOUT);
         socket.once('close', () => clearTimeout(timeout));
