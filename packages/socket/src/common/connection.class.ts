@@ -216,7 +216,7 @@ export default abstract class Connection {
      * Gestisce un frame
      * @param frame Il frame ricevuto
      */
-    private async receiveFrame({ opcode, payload }: Frame): Promise<void> {
+    private async receiveFrame({ opcode, payload }: Pick<Frame, 'opcode' | 'payload'>): Promise<void> {
         // Gestione dei frame in base all'opcode
         switch(opcode) {
             case OPCODE.TEXT:

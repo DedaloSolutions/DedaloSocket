@@ -13,6 +13,11 @@ export const OPCODE = {
     PONG: 0xA
 } as const;
 
+/**
+ * Indica se è un frame di controllo (chiusura, ping o pong), che può arrivare anche tra i frammenti di un messaggio
+ */
+export const isControl = (opcode: number) => opcode >= 0x8;
+
 export interface Frame {
     fin: boolean;       // Indica se è l'ultimo frame del messaggio
     opcode: number;     // Il tipo di frame
@@ -71,7 +76,7 @@ export function encodeFrame(opcode: number, payload: Buffer, masked: boolean = f
 /**
  * Legge il frame websocket che si trova all'inizio di un buffer
  * @param data I dati in arrivo
- * @param maxPayload La dimensione massima del payload, in byte
+ * @param maxPayload La dimensione massima del payload, in byte; Non riguarda i frame di controllo, che hanno un limite proprio
  * @returns Il frame, con una copia del payload, o null se i dati non lo contengono per intero
  */
 export function decodeFrame(data: Buffer, maxPayload: number = Infinity): Frame | null {
@@ -103,7 +108,11 @@ export function decodeFrame(data: Buffer, maxPayload: number = Infinity): Frame 
     }
 
     // Controllo la lunghezza dichiarata prima di accumulare i dati, altrimenti l'altro lato potrebbe esaurire la memoria
-    if(payloadLength > maxPayload)
+    if(isControl(opcode)) {
+        // Un frame di controllo dev'essere breve e non può essere diviso
+        if(!fin || payloadLength > 125)
+            throw new ProtocolError(1002, 'Invalid control frame');
+    } else if(payloadLength > maxPayload)
         throw new ProtocolError(1009, 'Message too big');
 
     // Estraggo la maschera, se presente
