@@ -67,7 +67,7 @@ Oggi c'è solo un "Hello world", con copertura allo 0%.
 - [ ] Un test di regressione per ogni bug delle sezioni 1 e 2
 - [ ] Lettura e scrittura dei frame: lunghezze 125, 126, 65535 e 65536, maschera, dati ricevuti un byte alla volta
 - [ ] Integrazione server con Client Node e Client browser: eventi, risposte, timeout, ping, riconnessione
-- [ ] Interoperabilità a livello di protocollo con la libreria `ws`, solo come dipendenza di sviluppo
+- [x] Interoperabilità a livello di protocollo con la libreria `ws`, solo come dipendenza di sviluppo
 - [x] Prova del pacchetto compilato, con `import` e `require`
 
 ## 6. Pubblicazione open source
