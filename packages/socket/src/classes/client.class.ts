@@ -5,6 +5,7 @@ import Connection, { DEFAULT_MAX_PAYLOAD } from '../common/connection.class';
 import { MESSAGE } from '../common/message';
 
 const MAX_RESPONSE_LENGTH = 16 * 1024; // Dimensione massima della risposta HTTP all'handshake, in byte
+const DEFAULT_CONNECT_TIMEOUT = 10 * 1000; // Tempo massimo per completare la connessione, in ms, se non specificato
 
 export interface ConnectOptions {
     /** I dati da inviare al server durante l'handshake */
@@ -15,6 +16,9 @@ export interface ConnectOptions {
 
     /** Dimensione massima di un messaggio ricevuto, in byte; Oltre il limite la connessione viene chiusa con il codice 1009. Predefinito: 1 MiB */
     maxPayload?: number;
+
+    /** Tempo massimo per completare la connessione, handshake compreso, in ms. Predefinito: 10 secondi */
+    connectTimeout?: number;
 }
 
 export default class Client extends Connection {
@@ -24,6 +28,7 @@ export default class Client extends Connection {
     private url: string = '';
     private reconnectTimeout?: number | null = null;
     private handshake: any = null;
+    private connectTimeout: number = DEFAULT_CONNECT_TIMEOUT;
 
 
     constructor() {
@@ -35,7 +40,7 @@ export default class Client extends Connection {
      * @param url L'url al quale connettersi, con protocollo ws:// o wss://
      * @param options Opzionale. Le opzioni della connessione, valide anche per le riconnessioni
      */
-    public async connect(url: string, { handshake, reconnectTimeout, maxPayload }: ConnectOptions = {}): Promise<void> {
+    public async connect(url: string, { handshake, reconnectTimeout, maxPayload, connectTimeout }: ConnectOptions = {}): Promise<void> {
         try {
             // Se il websocket è già connesso
             if(this._status !== 'closed')
@@ -50,6 +55,7 @@ export default class Client extends Connection {
             this.handshake = handshake ?? null;
             this.reconnectTimeout = reconnectTimeout ?? null;
             this.maxPayload = maxPayload ?? DEFAULT_MAX_PAYLOAD;
+            this.connectTimeout = connectTimeout ?? DEFAULT_CONNECT_TIMEOUT;
 
             // Estrapolo le informazioni dall'url
             const isSecure = url.startsWith('wss://');
@@ -59,77 +65,16 @@ export default class Client extends Connection {
             const port = (portString ? Number.parseInt(portString) : ((isSecure) ? 443 : 80));
             const path = '/' + pathParts.join('/');
 
-            // Creo una promise wrapper per creare e verificare l'avvenuta connessione del socket
-            const connection = await new Promise<tls.TLSSocket | net.Socket>(
-                (resolve, reject) => {
-                    // Creo la connessione
-                    const connection = isSecure ? tls.connect(port, hostname) : net.createConnection(port, hostname);
+            const connection = isSecure ? tls.connect(port, hostname) : net.createConnection(port, hostname);
 
-                    // Aggiungo l'handler in caso di errore
-                    connection.once('error',
-                        (exception) => {
-                            // Sollevo l'eccezione
-                            reject(exception);
-                        }
-                    );
+            try {
+                await this.untilFailure(connection, this.upgrade(connection, hostname, path));
+            } catch (exception) {
+                // La connessione non è utilizzabile
+                connection.destroy();
 
-                    // Aggiungo l'handler in caso di connessione avvenuta
-                    connection.once('connect',
-                        () => {
-                            // Restituisco la connessione
-                            resolve(connection);
-                        }
-                    );
-                }
-            );
-
-            // Se la connessione non è stata terminata con successo
-            if(connection === null) {
-                // Dichiaro l'eccezione da sollevare
-                const exception = new Error('Impossible to create the socket');
-
-                // Sollevo l'evento
-                this.raise('error', exception);
-
-                // Sollevo l'errore
                 throw exception;
             }
-
-
-            // Creo una chiave casuale esadecimale di 16 byte
-            const key = crypto.randomBytes(16).toString('base64');
-            const expectedKey = crypto.createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
-
-            // Invio l'handshake secondo il protocollo HTTP
-            const headers = [
-                `GET ${path} HTTP/1.1`,
-                `Host: ${hostname}`,
-                `Upgrade: websocket`,
-                `Connection: Upgrade`,
-                `Sec-WebSocket-Key: ${key}`,
-                `Sec-WebSocket-Version: 13`
-            ];
-
-            connection.write(headers.join('\r\n') + '\r\n\r\n');
-
-            // Attendo la risposta all'handshake
-            const response = await this.readUpgradeResponse(connection);
-
-            // Verifico che la request line indichi la comprensione dell'handshake
-            if(response.requestLine !== 'HTTP/1.1 101 Switching Protocols')
-                throw new Error('The request line of the handshake isn\'t valid');
-
-            // Verifico che la chiave inviata alla richiesta sia conforme ai protocolli
-            if(response.headers['sec-websocket-accept'] !== expectedKey)
-                throw new Error('The sec-websocket-key isn\'t valid');
-
-            // Inizializzo il socket
-            this.attach(connection);
-
-            // Se sono disponibili altri dati dopo il termine dell'handshake
-            if(response.rest.length > 0)
-                // Richiamo la funzione per gestire i messaggi
-                this.receive(response.rest);
 
             // Invio le informazioni di handshake
             this.sendHandshake(this.handshake ?? null);
@@ -154,7 +99,7 @@ export default class Client extends Connection {
                 setTimeout(
                     () => {
                         // Tento la riconnessione
-                        this.connect(this.url, { handshake: this.handshake, reconnectTimeout: this.reconnectTimeout, maxPayload: this.maxPayload }).catch(
+                        this.connect(this.url, { handshake: this.handshake, reconnectTimeout: this.reconnectTimeout, maxPayload: this.maxPayload, connectTimeout: this.connectTimeout }).catch(
                             () => {
                                 // Ignoro l'eccezione sollevata
                             }
@@ -165,6 +110,81 @@ export default class Client extends Connection {
             // Sollevo l'errore nella promise
             throw exception;
         }
+    }
+
+    /**
+     * Funzione di supporto interna
+     * Attende il termine di una fase della connessione, fallendo se nel frattempo il socket TCP viene chiuso o scade il tempo massimo
+     * @param connection Il socket TCP
+     * @param phase La fase da attendere
+     */
+    private async untilFailure(connection: net.Socket, phase: Promise<void>): Promise<void> {
+        let onError: (error: Error) => void;
+        let onClose: () => void;
+        let timeout: NodeJS.Timeout;
+
+        const failure = new Promise<never>(
+            (_, reject) => {
+                onError = reject;
+                onClose = () => reject(new Error('The connection was closed before the end of the handshake'));
+                timeout = setTimeout(() => reject(new Error('Timeout while connecting')), this.connectTimeout);
+
+                connection.once('error', onError);
+                connection.once('close', onClose);
+            }
+        );
+
+        try {
+            await Promise.race([phase, failure]);
+        } finally {
+            clearTimeout(timeout!);
+            connection.off('error', onError!);
+            connection.off('close', onClose!);
+        }
+    }
+
+    /**
+     * Funzione di supporto interna
+     * Effettua l'handshake HTTP, che trasforma la connessione TCP in un websocket
+     * @param connection Il socket TCP
+     * @param hostname Il nome del server
+     * @param path Il percorso richiesto
+     */
+    private async upgrade(connection: net.Socket, hostname: string, path: string): Promise<void> {
+        // Creo una chiave casuale esadecimale di 16 byte
+        const key = crypto.randomBytes(16).toString('base64');
+        const expectedKey = crypto.createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+
+        // Invio l'handshake secondo il protocollo HTTP; I dati vengono inviati appena la connessione è stabilita
+        const headers = [
+            `GET ${path} HTTP/1.1`,
+            `Host: ${hostname}`,
+            `Upgrade: websocket`,
+            `Connection: Upgrade`,
+            `Sec-WebSocket-Key: ${key}`,
+            `Sec-WebSocket-Version: 13`
+        ];
+
+        connection.write(headers.join('\r\n') + '\r\n\r\n');
+
+        // Attendo la risposta all'handshake
+        const response = await this.readUpgradeResponse(connection);
+
+        // Verifico che la request line indichi la comprensione dell'handshake
+        if(!/^HTTP\/1\.1 101( |$)/.test(response.requestLine))
+            throw new Error(`The server refused the handshake: ${response.requestLine}`);
+
+        // Verifico che la chiave inviata alla richiesta sia conforme ai protocolli
+        if(response.headers['sec-websocket-accept'] !== expectedKey)
+            throw new Error('The sec-websocket-accept header isn\'t valid');
+
+        // Inizializzo il socket
+        this.attach(connection);
+
+        // Se sono disponibili altri dati dopo il termine dell'handshake
+        if(response.rest.length > 0)
+            // Richiamo la funzione per gestire i messaggi
+            this.receive(response.rest);
     }
 
     /**
@@ -232,7 +252,7 @@ export default class Client extends Connection {
             setTimeout(
                 () => {
                     // Tento la riconnessione
-                    this.connect(this.url, { handshake: this.handshake, reconnectTimeout: this.reconnectTimeout, maxPayload: this.maxPayload }).catch(
+                    this.connect(this.url, { handshake: this.handshake, reconnectTimeout: this.reconnectTimeout, maxPayload: this.maxPayload, connectTimeout: this.connectTimeout }).catch(
                         () => {
                             // Ignoro l'eccezione sollevata
                         }
