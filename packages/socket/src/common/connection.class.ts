@@ -23,6 +23,9 @@ export default abstract class Connection {
     protected maxPayload: number = DEFAULT_MAX_PAYLOAD;
     private reader?: FrameReader;
 
+    // La chiusura in corso: termina quando l'altro lato risponde o la connessione TCP cade
+    private pendingClose?: { code: number, reason: string, done: () => void };
+
     private requestId: number = 1;
     private pendingRequests: Map<number, (data: any) => void> = new Map();
 
@@ -96,45 +99,22 @@ export default abstract class Connection {
                 // Aggiorno lo stato del socket
                 this._status = 'closing';
 
-                // Mi metto in ascolto per attendere il pacchetto di chiusura
-                this.socket.once('data',
-                    (data) => {
-                        // Controllo se è già scattato il timeout
-                        if(this._status === 'closed')
-                            return;
-
-                        // Controllo se il dato ricevuto è un frame di chiusura (opcode 0x88)
-                        if(data[0] === 0x88) {
-                            // Chiudo la connessione
-                            this.close(code, reason);
-
-                            // Termino la promise
-                            resolve();
-                        } else {
-                            // Altrimenti sollevo un'errore
-                            reject(new Error('Failed to receive valid close frame from server.'));
-                        }
-                    }
-                );
-
-                // Se è presente un timeout
-                if(timeout > 0) {
-                    setTimeout(
-                        () => {
-                            // Chiudo la connessione
-                            this.close(code, reason);
-
-                            // Sollevo un'eccezione
-                            reject(new Error('Timeout waiting for close frame acknowledgment.'));
-                        },
-                    timeout);
-                } else {
-                    // Altrimenti chiudo immediatamente la connessione
+                // Se non devo attendere la risposta, chiudo immediatamente la connessione
+                if(timeout <= 0) {
                     this.close(code, reason);
-
-                    // Termino la promise
-                    resolve();
+                    return resolve();
                 }
+
+                // Altrimenti è la risposta, o il timeout, a terminare la promise
+                const timer = setTimeout(
+                    () => {
+                        this.pendingClose = undefined;
+                        this.close(code, reason);
+                        reject(new Error('Timeout waiting for close frame acknowledgment.'));
+                    },
+                timeout);
+
+                this.pendingClose = { code, reason, done: () => { clearTimeout(timer); resolve(); } };
             }
         );
     }
@@ -166,6 +146,10 @@ export default abstract class Connection {
 
         if(socket.destroyed)
             clearTimeout(timeout);
+
+        // Termino la chiusura in corso
+        this.pendingClose?.done();
+        this.pendingClose = undefined;
 
         // Sollevo l'evento di chiusura
         this.raise('close', { code, reason });
@@ -274,10 +258,11 @@ export default abstract class Connection {
                 break;
 
             case OPCODE.CLOSE: {
-                // La richiesta è di tipo 'Close': se sto già procedendo alla chiusura
-                if(this._status === 'closing')
-                    // Ignoro il pacchetto
+                // Se ho già inviato la mia chiusura, questa è la risposta e la connessione può terminare
+                if(this.pendingClose != undefined) {
+                    this.close(this.pendingClose.code, this.pendingClose.reason);
                     return;
+                }
 
                 // Estraggo il codice di chiusura e la ragione, se sono presenti
                 const code = payload.length >= 2 ? payload.readUInt16BE(0) : 1000;
@@ -412,8 +397,8 @@ export default abstract class Connection {
     protected async send(opcode: number, payload: Buffer): Promise<void> {
         const socket = this.socket;
 
-        // Verifico che il socket sia presente
-        if(socket == undefined || this._status === 'closed')
+        // Dopo il frame di chiusura non è possibile inviare altri dati
+        if(socket == undefined || this._status === 'closing' || this._status === 'closed')
             return;
 
         return new Promise<void>(
