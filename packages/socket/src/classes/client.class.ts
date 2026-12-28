@@ -46,12 +46,11 @@ export default class Client extends Connection {
      * @param options Opzionale. Le opzioni della connessione, valide anche per le riconnessioni
      */
     public async connect(url: string, { handshake, reconnectTimeout, maxPayload, connectTimeout }: ConnectOptions = {}): Promise<void> {
-        try {
-            // Se il websocket è già connesso
-            if(this._status !== 'closed')
-                // Sollevo un'errore
-                throw new Error('The websocket is already connected');
+        // Se il websocket è già connesso, o lo sta facendo, la connessione esistente non va alterata
+        if(this._status !== 'closed')
+            throw new Error('The websocket is already connected');
 
+        try {
             // Aggiorno lo stato
             this._status = 'connecting';
             this.stopped = false;

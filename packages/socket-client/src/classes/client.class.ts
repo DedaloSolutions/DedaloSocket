@@ -46,8 +46,8 @@ export default class Client {
     public async connect(url: string | undefined = this.url, { handshake, reconnectTimeout, connectTimeout }: ConnectOptions = {}): Promise<void> {
         return new Promise<void>(
             (resolve, reject) => {
-                // Verifico che il WebSocket non sia già istanziato OPPURE già connesso
-                if(this.socket != undefined && this.socket.readyState === WebSocket.OPEN)
+                // Se il WebSocket è già connesso, o lo sta facendo, la connessione esistente non va alterata
+                if(this.socket?.readyState === WebSocket.OPEN || this.socket?.readyState === WebSocket.CONNECTING)
                     // Sollevo un'eccezione
                     return reject(new Error('The WebSocket is already connected'));
 

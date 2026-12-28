@@ -37,6 +37,7 @@ Nei primi due casi un client remoto può terminare il processo del server.
 - [x] **[R] Le risposte si scambiano oltre 255 richieste in attesa.** L'id è di un byte e viene riutilizzato anche se occupato. Portarlo a 4 byte, oppure rifiutare le richieste quando gli id sono finiti.
 - [x] **[R] Un handler lento blocca i messaggi arrivati nello stesso pacchetto**, elaborati solo al suo termine. Con 300 richieste e un handler da 300 ms quasi tutte vanno in timeout. Separare la lettura dei frame dall'esecuzione degli handler.
 - [x] **[R] `emit()` può restare in attesa per sempre** se la connessione cade mentre il buffer TCP è pieno, perché attende l'evento `drain`. Trovato durante la correzione dei punti precedenti.
+- [x] **[R] Chiamare `connect()` due volte chiude la connessione attiva** nel Client Node, mentre nel Client browser abbandona quella in corso senza terminarne la promise. Trovato durante la correzione dei punti precedenti.
 
 ## 3. Conformità al protocollo e bug minori
 
