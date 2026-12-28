@@ -1,13 +1,16 @@
-import { Server as ServerHTTP } from 'http';
+import { IncomingMessage, Server as ServerHTTP } from 'http';
 import crypto from 'crypto';
-import Socket, { SocketOptions } from './socket.class';
+import Socket, { HandshakeResult, SocketOptions } from './socket.class';
 
 /** Le opzioni applicate ad ogni connessione */
 export type ServerOptions = SocketOptions;
 
+type HandshakeHandler = (handshakeData: any, req: IncomingMessage) => HandshakeResult;
+type ConnectionHandler = (uuid: string, client: Socket, handshakeData: any) => Promise<void> | void;
+
 export default class Server {
     public sockets: { [uuid: string]: Socket } = {};
-    private handlers: { connection?: Array<(uuid: string, client: Socket, handshakeData: any) => Promise<void> | void> } = {};
+    private handlers: { handshake: HandshakeHandler[], connection: ConnectionHandler[] } = { handshake: [], connection: [] };
 
 
     /**
@@ -38,13 +41,17 @@ export default class Server {
                 // Salvo il client
                 this.sockets[uuid] = client;
 
-                // Aggiungo l'handler per sollevare l'evento della connessione all'handshake
-                client.on('handshake',
-                    (handshakeData) => {
-                        // Sollevo l'evento per il websocket appena connesso
-                        this.raise('connection', [uuid, client, handshakeData]);
+                // Gli handler dell'evento "handshake" possono rifiutare la connessione, in base ai dati o alla richiesta HTTP
+                client.on('handshake', (handshakeData) => this.verify(handshakeData, req));
+
+                // Quando la connessione è completa sollevo l'evento
+                client.on('open',
+                    () => {
+                        // Un errore in un handler viene notificato con l'evento "error" del socket e non impedisce di richiamare gli altri
+                        for(const handler of this.handlers.connection)
+                            client.guard(() => handler(uuid, client, client.handshake));
                     }
-                )
+                );
 
                 // Aggiungo l'handler per rimuovere il client alla disconnessione
                 client.on('close',
@@ -52,25 +59,39 @@ export default class Server {
                         // Rimuovo il client
                         delete this.sockets[uuid];
                     }
-                )
+                );
             }
-
         )
+    }
+
+    /**
+     * Funzione di supporto interna
+     * Richiama gli handler dell'evento "handshake"
+     * @param handshakeData I dati inviati dal client
+     * @param req La richiesta HTTP di upgrade
+     * @returns false se almeno un handler ha restituito false
+     */
+    private async verify(handshakeData: any, req: IncomingMessage): Promise<boolean> {
+        for(const handler of this.handlers.handshake)
+            if(await handler(handshakeData, req) === false)
+                return false;
+
+        return true;
     }
 
 
     /**
      * Aggiunge un handler ad un dato evento
-     * @param type Il tipo di evento
+     * @param type Il tipo di evento:
+     *             - "handshake", sollevato quando un client invia i suoi dati; Se un handler restituisce false, anche tramite una promise, la connessione viene rifiutata
+     *             - "connection", sollevato quando la connessione è stata accettata e il socket è utilizzabile
      * @param handler La funzione da richiamare all'emmissione dell'evento
      */
-    public on(type: 'connection', handler: (uuid: string, client: Socket, handshakeData: any) => Promise<void> | void): void {
-        // Mi assicuro che l'array sia inizializzato
-        if(this.handlers[type] == undefined)
-            this.handlers[type] = [];
-
-        // Aggiungo l'handler all'oggetto
-        this.handlers[type].push(handler as any);
+    public on(type: 'handshake', handler: HandshakeHandler): void;
+    public on(type: 'connection', handler: ConnectionHandler): void;
+    public on(type: 'handshake' | 'connection', handler: HandshakeHandler | ConnectionHandler): void {
+        // Creo una copia, per non alterare un'eventuale iterazione in corso
+        this.handlers = { ...this.handlers, [type]: [...this.handlers[type], handler] };
     }
 
     /**
@@ -78,39 +99,17 @@ export default class Server {
      * @param type Il tipo di evento
      * @param handler La funzione da rimuovere o, se non specificata, rimuove tutti gli handler
      */
-    public off(type: 'connection', handler: (uuid: string, client: Socket, handshakeData: any) => Promise<void> | void): void {
-        // Se non è presente un handler da eliminare
-        if(handler == undefined) {
-            // Rimuovo tutti gli handler del tipo specificato
-            this.handlers[type] = [];
+    public off(type: 'handshake', handler?: HandshakeHandler): void;
+    public off(type: 'connection', handler?: ConnectionHandler): void;
+    public off(type: 'handshake' | 'connection', handler?: HandshakeHandler | ConnectionHandler): void {
+        const handlers: Array<HandshakeHandler | ConnectionHandler> = this.handlers[type];
 
-            // Esco dalla funzione
-            return;
-        }
-
-        // Estrapolo gli handlers del tipo specificato
-        const handlers = this.handlers[type];
-
-        // Trovo l'indice dell'handler
-        const index = (handlers ?? []).findIndex(h => h === handler);
-
-        // Se non l'ho trovato
-        if(index === -1)
+        // Se è presente un handler da eliminare, mi assicuro che esista
+        if(handler != undefined && !handlers.includes(handler))
             throw new Error(`Attempted to remove an handler for ${type} event type but it wasn't found`);
 
-        // Rimuovo l'handler
-        handlers!.splice(index, 1);
-    }
-
-    /**
-     * Funzione di supporto interna
-     * Solleva un'evento richiamando tutti gli handler ad esso associati
-     * @param type Il tipo di evento
-     * @param data Il parametro da passare agli handler
-     */
-    private raise(type: 'connection', [uuid, client, handshakeData]: [string, Socket, any]): void {
-        // Un errore in un handler viene notificato con l'evento "error" del socket e non impedisce di richiamare gli altri
-        for(const handler of this.handlers[type] ?? [])
-            client.guard(() => handler(uuid, client, handshakeData));
+        // Rimuovo l'handler o, se non è specificato, tutti; Se è stato aggiunto più volte ne rimuovo solo uno
+        const index = handler == undefined ? -1 : handlers.indexOf(handler);
+        this.handlers = { ...this.handlers, [type]: handler == undefined ? [] : handlers.filter((_, i) => i !== index) };
     }
 }

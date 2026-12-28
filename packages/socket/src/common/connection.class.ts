@@ -23,6 +23,7 @@ export default abstract class Connection {
     protected socket?: Duplex;
     protected maxPayload: number = DEFAULT_MAX_PAYLOAD;
     private reader?: FrameReader;
+    private paused: boolean = false;
 
     // La chiusura in corso: termina quando l'altro lato risponde o la connessione TCP cade
     private pendingClose?: { code: number, reason: string, done: () => void };
@@ -158,6 +159,7 @@ export default abstract class Connection {
     protected attach(socket: Duplex): void {
         this.socket = socket;
         this.reader = new FrameReader(this.maxPayload, !this.masked);
+        this.paused = false;
         this._status = 'handshake';
 
         // Dopo una riconnessione gli eventi del vecchio socket non riguardano più questa istanza
@@ -188,7 +190,7 @@ export default abstract class Connection {
      */
     private receiveFrames(): void {
         // Dopo la chiusura i dati vengono ignorati
-        while(this._status !== 'closed') {
+        while(this._status !== 'closed' && !this.paused) {
             try {
                 const frame = this.reader!.next();
 
@@ -200,6 +202,25 @@ export default abstract class Connection {
                 this.fail(error as Error);
             }
         }
+    }
+
+    /**
+     * Funzione di supporto interna
+     * Sospende la lettura dei messaggi, senza perdere quelli in arrivo
+     */
+    protected pause(): void {
+        this.paused = true;
+        this.socket?.pause();
+    }
+
+    /**
+     * Funzione di supporto interna
+     * Riprende la lettura dei messaggi, a partire da quelli già arrivati
+     */
+    protected resume(): void {
+        this.paused = false;
+        this.receiveFrames();
+        this.socket?.resume();
     }
 
     /**
@@ -331,7 +352,7 @@ export default abstract class Connection {
             // Vale il risultato del primo handler che ne restituisce uno
             let result: any;
 
-            for(const handler of this.handlers.get(eventName) ?? []) {
+            for(const handler of this.listeners(eventName)) {
                 // Richiamo l'handler
                 const handlerResult = await handler.call(undefined, payload);
 
@@ -349,7 +370,7 @@ export default abstract class Connection {
 
             response = encodeResponse(id, result);
         } catch (error) {
-            this.raise('error', toError(error));
+            this.report(error);
 
             if(id === 0)
                 return;
@@ -532,13 +553,32 @@ export default abstract class Connection {
      * @param run La funzione da eseguire, che può restituire una promise
      */
     public guard(run: () => any): void {
-        const notify = (error: unknown) => this.raise('error', toError(error));
-
         try {
-            Promise.resolve(run()).catch(notify);
+            Promise.resolve(run()).catch((error) => this.report(error));
         } catch (error) {
-            notify(error);
+            this.report(error);
         }
+    }
+
+    /**
+     * Funzione di supporto interna
+     * Notifica un errore del codice fornito dall'utente con l'evento "error" o, se nessuno lo ascolta, con un warning
+     * @param error L'errore, che può essere qualunque valore
+     */
+    protected report(error: unknown): void {
+        if(this.listeners('error').length > 0)
+            this.raise('error', toError(error));
+        else
+            process.emitWarning(toError(error));
+    }
+
+    /**
+     * Funzione di supporto interna
+     * Ottiene gli handler associati ad un evento
+     * @param type Il tipo di evento
+     */
+    protected listeners(type: string): Array<(data: any) => any> {
+        return this.handlers.get(type) ?? [];
     }
 
     /**
@@ -547,11 +587,11 @@ export default abstract class Connection {
      * @param type Il tipo di evento
      * @param data Il parametro da passare agli handler
      */
-    protected raise(type: 'handshake', data: any): void;
+    protected raise(type: 'open'): void;
     protected raise(type: 'error', data: Error): void;
     protected raise(type: 'close', data: { code: number, reason: string }): void;
-    protected raise(type: string, data: any): void {
-        for(const handler of this.handlers.get(type) ?? []) {
+    protected raise(type: string, data?: any): void {
+        for(const handler of this.listeners(type)) {
             if(type !== 'error') {
                 this.guard(() => handler(data));
                 continue;

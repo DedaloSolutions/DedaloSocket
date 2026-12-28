@@ -13,6 +13,9 @@ export interface SocketOptions {
     handshakeTimeout?: number;
 }
 
+/** Il risultato di un handler dell'evento "handshake": false rifiuta la connessione, qualunque altro valore la accetta */
+export type HandshakeResult = boolean | void | Promise<boolean | void>;
+
 const DEFAULT_HANDSHAKE_TIMEOUT = 10 * 1000;
 
 /**
@@ -52,9 +55,6 @@ export default class Socket extends Connection {
 
         // Una connessione che non completa l'handshake non deve restare aperta
         this.timer = setTimeout(() => this.fail(new ProtocolError(1002, 'Handshake timeout')), handshakeTimeout);
-
-        // Invio le informazioni di handshake
-        this.sendHandshake({ pingInterval: this.pingInterval });
     }
 
     /**
@@ -66,22 +66,70 @@ export default class Socket extends Connection {
 
     /**
      * Funzione di supporto interna
-     * Completa la connessione con i dati di handshake del client
+     * Verifica i dati di handshake del client e, se nessun handler li rifiuta, completa la connessione
      * @param data I dati inviati dal client
      */
     protected receiveHandshake(data: any): void {
+        this.handshake = data;
+
+        // La verifica può essere asincrona: i messaggi arrivati nel frattempo vengono letti solo al termine
+        this.pause();
+
+        this.verify(data).then(
+            (accepted) => {
+                // Nel frattempo la connessione potrebbe essere stata chiusa
+                if(this._status !== 'handshake')
+                    return;
+
+                if(accepted)
+                    this.accept();
+                else
+                    return this.shutdown(1008, 'Connection refused', 0);
+            },
+            (error) => {
+                // L'errore completo resta locale
+                this.report(error);
+
+                if(this._status === 'handshake')
+                    return this.shutdown(1011, 'Internal error', 0);
+            }
+        ).catch((error) => this.fail(error));
+    }
+
+    /**
+     * Funzione di supporto interna
+     * Richiama gli handler dell'evento "handshake"
+     * @param data I dati inviati dal client
+     * @returns false se almeno un handler ha restituito false
+     */
+    private async verify(data: any): Promise<boolean> {
+        for(const handler of this.listeners('handshake'))
+            if(await handler(data) === false)
+                return false;
+
+        return true;
+    }
+
+    /**
+     * Funzione di supporto interna
+     * Completa la connessione
+     */
+    private accept(): void {
         // L'handshake è terminato in tempo
         clearTimeout(this.timer);
 
-        // Salvo i dati e aggiorno lo stato prima di sollevare l'evento, in modo che gli handler possano già usare il socket
-        this.handshake = data;
-        this._status = 'open';
+        // I dati di handshake del server confermano al client che la connessione è stata accettata
+        this.sendHandshake({ pingInterval: this.pingInterval });
 
-        // Sollevo l'evento
-        this.raise('handshake', data);
+        // Aggiorno lo stato prima di sollevare l'evento, in modo che gli handler possano già usare il socket
+        this._status = 'open';
+        this.raise('open');
 
         // Avvio il ping per controllare la stabilità della connessione
         this.sendPing();
+
+        // Leggo i messaggi arrivati durante la verifica
+        this.resume();
     }
 
     /**
@@ -139,11 +187,13 @@ export default class Socket extends Connection {
 
 
     /**
-     * Aggiunge un handler ad un dato evento
+     * Aggiunge un handler ad un dato evento.
+     * Un handler dell'evento "handshake" può rifiutare la connessione restituendo false, anche tramite una promise
      * @param type Il tipo di evento
      * @param handler La funzione da richiamare all'emmissione dell'evento
      */
-    public on(type: 'handshake', handler: (data: any) => void): void;
+    public on(type: 'handshake', handler: (data: any) => HandshakeResult): void;
+    public on(type: 'open', handler: () => void): void;
     public on(type: 'error', handler: (error: Error) => void): void;
     public on(type: 'close', handler: (data: { code: number, reason: string }) => void): void;
     public on(type: string, handler: (data: any) => any): void;
@@ -156,7 +206,8 @@ export default class Socket extends Connection {
      * @param type Il tipo di evento
      * @param handler La funzione da rimuovere o, se non specificata, rimuove tutti gli handler
      */
-    public off(type: 'handshake', handler?: (data: any) => void): void;
+    public off(type: 'handshake', handler?: (data: any) => HandshakeResult): void;
+    public off(type: 'open', handler?: () => void): void;
     public off(type: 'error', handler?: (error: Error) => void): void;
     public off(type: 'close', handler?: (data: { code: number, reason: string }) => void): void;
     public off(type: string, handler?: (data: any) => any): void;

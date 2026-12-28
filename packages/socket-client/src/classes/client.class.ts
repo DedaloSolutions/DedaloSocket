@@ -102,9 +102,12 @@ export default class Client {
 
                 this.failed = reject;
 
-                // L'apertura del WebSocket non basta: la connessione è completa quando arrivano i dati di handshake del server
+                // L'apertura del WebSocket non basta: la connessione è completa quando il server accetta i dati di handshake e invia i suoi
                 let openEvent: Event;
-                socket.onopen = (event: Event) => { openEvent = event; };
+                socket.onopen = (event: Event) => {
+                    openEvent = event;
+                    socket.send(encodeData(this.handshake ?? null));
+                };
 
                 this.opened = () => {
                     clearTimeout(timeout);
@@ -354,9 +357,6 @@ export default class Client {
 
             this.heartbeatInterval = pingInterval + 500; // Aggiungo 500ms per la latenza
 
-            // Invio le informazioni di autenticazione, se presenti
-            this.socket!.send(encodeData(this.handshake ?? null));
-
             // La connessione è completa: da ora verifico che arrivino i ping del server
             this.opened!();
             this.checkHeartbeat();
@@ -427,7 +427,7 @@ export default class Client {
 
             response = encodeResponse(id, result);
         } catch (error) {
-            this.raise('error', toError(error));
+            this.report(error);
 
             if(id === 0)
                 return;
@@ -508,13 +508,24 @@ export default class Client {
      * @param run La funzione da eseguire, che può restituire una promise
      */
     private guard(run: () => any): void {
-        const notify = (error: unknown) => this.raise('error', toError(error));
-
         try {
-            Promise.resolve(run()).catch(notify);
+            Promise.resolve(run()).catch((error) => this.report(error));
         } catch (error) {
-            notify(error);
+            this.report(error);
         }
+    }
+
+    /**
+     * Funzione di supporto interna
+     * Notifica un errore del codice fornito dall'utente con l'evento "error" o, se nessuno lo ascolta, nella console
+     * @param error L'errore, che può essere qualunque valore
+     */
+    private report(error: unknown): void {
+        if((this.handlers.get('error') ?? []).length > 0)
+            this.raise('error', toError(error));
+        else
+            // eslint-disable-next-line no-console
+            console.error(error);
     }
 
     /**
