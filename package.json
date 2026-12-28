@@ -1,0 +1,11 @@
+{
+  "name": "dedalo-socket",
+  "private": true,
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "compile": "npm run compile --workspaces",
+    "test": "npm run test --workspaces"
+  }
+}
