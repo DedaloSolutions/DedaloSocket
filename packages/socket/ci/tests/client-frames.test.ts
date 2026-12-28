@@ -1,5 +1,5 @@
 import { Client } from '../../src';
-import { RawPeer, startRawServer } from '../helpers/raw';
+import { RawPeer, startRawServer, until } from '../helpers/raw';
 import { trackRejections } from '../helpers/rejections';
 
 describe('Dati inviati dal Client Node',
@@ -36,6 +36,29 @@ describe('Dati inviati dal Client Node',
             async () => {
                 peer.send(Buffer.from([0, 7]));
                 expect(await peer.nextMessage(1)).toEqual(Buffer.from([1, 7]));
+            }
+        );
+
+        test('L\'header Host contiene la porta, se non è quella predefinita',
+            async () => {
+                await until(() => peer.header !== '', 'in attesa della richiesta');
+                expect(peer.header).toContain(`\r\nHost: 127.0.0.1:${server.port}\r\n`);
+            }
+        );
+
+        test('La richiesta contiene percorso e parametri, anche senza percorso o protocollo',
+            async () => {
+                const cases = [['/a/b?c=1', '/a/b?c=1'], ['?c=1', '/?c=1'], ['', '/']];
+
+                for(const [suffix, path] of cases) {
+                    await client.disconnect(1000, '', 0);
+                    await client.connect(server.url + suffix);
+                    expect(server.peers[server.peers.length - 1].header).toContain(`GET ${path} HTTP/1.1\r\n`);
+                }
+
+                await client.disconnect(1000, '', 0);
+                await client.connect(server.url.replace('ws://', ''));
+                expect(client.status).toBe('open');
             }
         );
     }

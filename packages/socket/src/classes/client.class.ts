@@ -65,17 +65,17 @@ export default class Client extends Connection {
             this.connectTimeout = connectTimeout ?? DEFAULT_CONNECT_TIMEOUT;
 
             // Estrapolo le informazioni dall'url
-            const isSecure = url.startsWith('wss://');
-            const urlWithoutProtocol = url.replace(/^wss?:\/\//, '');
-            const [hostWithPort, ...pathParts] = urlWithoutProtocol.split('/');
-            const [hostname, portString] = hostWithPort.split(':');
-            const port = (portString ? Number.parseInt(portString) : ((isSecure) ? 443 : 80));
-            const path = '/' + pathParts.join('/');
+            const target = new URL(/^wss?:\/\//i.test(url) ? url : `ws://${url}`);
+            const isSecure = target.protocol === 'wss:';
+            const hostname = target.hostname.replace(/^\[|\]$/g, ''); // Gli indirizzi IPv6 sono tra parentesi quadre
+            const port = target.port !== '' ? Number(target.port) : (isSecure ? 443 : 80);
 
-            const connection = isSecure ? tls.connect(port, hostname) : net.createConnection(port, hostname);
+            const connection = isSecure
+                ? tls.connect({ port, host: hostname, servername: net.isIP(hostname) === 0 ? hostname : undefined })
+                : net.createConnection(port, hostname);
 
             try {
-                await this.untilFailure(connection, this.upgrade(connection, hostname, path));
+                await this.untilFailure(connection, this.upgrade(connection, target));
             } catch (exception) {
                 // La connessione non è utilizzabile
                 connection.destroy();
@@ -161,18 +161,17 @@ export default class Client extends Connection {
      * Funzione di supporto interna
      * Effettua l'handshake HTTP, che trasforma la connessione TCP in un websocket
      * @param connection Il socket TCP
-     * @param hostname Il nome del server
-     * @param path Il percorso richiesto
+     * @param target L'url al quale connettersi
      */
-    private async upgrade(connection: net.Socket, hostname: string, path: string): Promise<void> {
+    private async upgrade(connection: net.Socket, target: URL): Promise<void> {
         // Creo una chiave casuale esadecimale di 16 byte
         const key = crypto.randomBytes(16).toString('base64');
         const expectedKey = crypto.createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
 
         // Invio l'handshake secondo il protocollo HTTP; I dati vengono inviati appena la connessione è stabilita
         const headers = [
-            `GET ${path} HTTP/1.1`,
-            `Host: ${hostname}`,
+            `GET ${target.pathname}${target.search} HTTP/1.1`,
+            `Host: ${target.host}`,
             `Upgrade: websocket`,
             `Connection: Upgrade`,
             `Sec-WebSocket-Key: ${key}`,

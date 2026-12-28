@@ -42,7 +42,7 @@ Nei primi due casi un client remoto può terminare il processo del server.
 
 - [ ] **[L]** Il server non verifica metodo, `Upgrade`, `Connection` e `Sec-WebSocket-Version`, e accetta frame non mascherati
 - [x] **[L]** Il frame di chiusura del Client Node non è mascherato, come invece richiede la RFC 6455
-- [ ] **[L]** L'header `Host` del Client Node non contiene la porta
+- [x] **[L]** L'header `Host` del Client Node non contiene la porta
 - [ ] **[L]** `disconnect()` guarda solo il primo dato ricevuto: se è un altro messaggio, la promise fallisce
 - [ ] **[L]** Il timer di `disconnect()` non viene annullato dopo la chiusura
 - [ ] **[L]** La ragione di chiusura non è limitata a 123 byte
