@@ -1,10 +1,21 @@
 import crypto from 'crypto';
 import net from 'net';
 import tls from 'tls';
-import Connection from '../common/connection.class';
+import Connection, { DEFAULT_MAX_PAYLOAD } from '../common/connection.class';
 import { MESSAGE } from '../common/message';
 
 const MAX_RESPONSE_LENGTH = 16 * 1024; // Dimensione massima della risposta HTTP all'handshake, in byte
+
+export interface ConnectOptions {
+    /** I dati da inviare al server durante l'handshake */
+    handshake?: any;
+
+    /** Dopo quanti ms ritentare la connessione, se cade o non riesce; Se assente non viene ritentata */
+    reconnectTimeout?: number | null;
+
+    /** Dimensione massima di un messaggio ricevuto, in byte; Oltre il limite la connessione viene chiusa con il codice 1009. Predefinito: 1 MiB */
+    maxPayload?: number;
+}
 
 export default class Client extends Connection {
     private heartbeatInterval: number = (10 * 1000) + 500;  // L'intervallo nel quale il server manda un ping + l'intervallo di trasporto dal client al server
@@ -22,8 +33,9 @@ export default class Client extends Connection {
     /**
      * Connette il websocket
      * @param url L'url al quale connettersi, con protocollo ws:// o wss://
+     * @param options Opzionale. Le opzioni della connessione, valide anche per le riconnessioni
      */
-    public async connect(url: string, { handshake, reconnectTimeout }: { handshake?: any, reconnectTimeout?: number | null } = {}): Promise<void> {
+    public async connect(url: string, { handshake, reconnectTimeout, maxPayload }: ConnectOptions = {}): Promise<void> {
         try {
             // Se il websocket è già connesso
             if(this._status !== 'closed')
@@ -37,6 +49,7 @@ export default class Client extends Connection {
             this.url = url;
             this.handshake = handshake ?? null;
             this.reconnectTimeout = reconnectTimeout ?? null;
+            this.maxPayload = maxPayload ?? DEFAULT_MAX_PAYLOAD;
 
             // Estrapolo le informazioni dall'url
             const isSecure = url.startsWith('wss://');
@@ -141,7 +154,7 @@ export default class Client extends Connection {
                 setTimeout(
                     () => {
                         // Tento la riconnessione
-                        this.connect(this.url, { handshake: this.handshake, reconnectTimeout: this.reconnectTimeout }).catch(
+                        this.connect(this.url, { handshake: this.handshake, reconnectTimeout: this.reconnectTimeout, maxPayload: this.maxPayload }).catch(
                             () => {
                                 // Ignoro l'eccezione sollevata
                             }
@@ -219,7 +232,7 @@ export default class Client extends Connection {
             setTimeout(
                 () => {
                     // Tento la riconnessione
-                    this.connect(this.url, { handshake: this.handshake, reconnectTimeout: this.reconnectTimeout }).catch(
+                    this.connect(this.url, { handshake: this.handshake, reconnectTimeout: this.reconnectTimeout, maxPayload: this.maxPayload }).catch(
                         () => {
                             // Ignoro l'eccezione sollevata
                         }

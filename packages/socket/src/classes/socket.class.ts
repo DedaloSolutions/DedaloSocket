@@ -1,9 +1,14 @@
 import { IncomingMessage } from 'http';
 import internal from 'stream';
 import crypto from 'crypto';
-import Connection from '../common/connection.class';
+import Connection, { DEFAULT_MAX_PAYLOAD } from '../common/connection.class';
 import { MESSAGE } from '../common/message';
 import ProtocolError from '../common/protocol-error';
+
+export interface SocketOptions {
+    /** Dimensione massima di un messaggio ricevuto, in byte; Oltre il limite la connessione viene chiusa con il codice 1009. Predefinito: 1 MiB */
+    maxPayload?: number;
+}
 
 export default class Socket extends Connection {
     private readonly pingInterval: number = 5 * 1000;  // Ogni quanto inviare un segnale di ping, in ms, dall'ultimo messaggio ricevuto
@@ -14,8 +19,14 @@ export default class Socket extends Connection {
     public handshake: any;
 
 
-    constructor(socket: internal.Duplex) {
+    /**
+     * @param socket Il socket TCP, sul quale l'handshake HTTP è già avvenuto
+     * @param options Opzionale. Le opzioni della connessione
+     */
+    constructor(socket: internal.Duplex, { maxPayload = DEFAULT_MAX_PAYLOAD }: SocketOptions = {}) {
         super(false);
+
+        this.maxPayload = maxPayload;
 
         this.attach(socket);
 
@@ -164,9 +175,10 @@ export default class Socket extends Connection {
      * Crea un'istanza di websocket a partire da una richiesta di upgrade
      * @param req La richiesta HTTP dal server HTTP
      * @param socket Il socket al quale la richiesta arriva
+     * @param options Opzionale. Le opzioni della connessione
      * @returns L'istanza di websocket o null, se la richiesta non è valida
      */
-    public static fromUpgradeRequest(req: IncomingMessage, socket: internal.Duplex): Socket | null {
+    public static fromUpgradeRequest(req: IncomingMessage, socket: internal.Duplex, options?: SocketOptions): Socket | null {
         // Estrapolo la chiave generata casualmente dal client
         const key = req.headers['sec-websocket-key'];
 
@@ -194,6 +206,6 @@ export default class Socket extends Connection {
         socket.write(headers.join('\r\n') + '\r\n\r\n');
 
         // Restituisco l'istanza di client websocket
-        return new Socket(socket);
+        return new Socket(socket, options);
     }
 }

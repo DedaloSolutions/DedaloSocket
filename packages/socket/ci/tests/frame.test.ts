@@ -80,7 +80,7 @@ describe('FrameReader',
 
         test.each([1, 2, 7, 1000, 100000, 1000000])('Ricompone i frame ricevuti %i byte alla volta',
             (size) => {
-                const reader = new FrameReader();
+                const reader = new FrameReader(65536);
                 const data = Buffer.concat(PAYLOADS.map((payload, i) => encodeFrame(OPCODE.BINARY, payload, i % 2 === 0)));
                 const payloads: Buffer[] = [];
 
@@ -98,7 +98,7 @@ describe('FrameReader',
 
         test('Il payload estratto non cambia quando arrivano altri dati',
             () => {
-                const reader = new FrameReader();
+                const reader = new FrameReader(65536);
                 reader.push(encodeFrame(OPCODE.BINARY, Buffer.from('primo')));
                 const frame = reader.next();
                 reader.push(encodeFrame(OPCODE.BINARY, Buffer.from('altro')));

@@ -7,6 +7,12 @@ import { Frame, decodeFrame } from './frame';
 export default class FrameReader {
     private queue: ByteQueue = new ByteQueue();
 
+
+    /**
+     * @param maxPayload La dimensione massima di un messaggio, in byte
+     */
+    constructor(private readonly maxPayload: number) {}
+
     /**
      * Aggiunge i dati appena ricevuti
      */
@@ -17,9 +23,10 @@ export default class FrameReader {
     /**
      * Estrae il prossimo frame
      * @returns Il frame o null, se non è ancora arrivato per intero
+     * @throws ProtocolError se i dati non sono validi; I successivi non sono più leggibili
      */
     public next(): Frame | null {
-        const frame = decodeFrame(this.queue.pending);
+        const frame = decodeFrame(this.queue.pending, this.maxPayload);
 
         if(frame !== null)
             this.queue.discard(frame.size);

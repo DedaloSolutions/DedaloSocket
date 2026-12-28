@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import ProtocolError from './protocol-error';
 
 /**
  * Gli opcode previsti dalla RFC 6455
@@ -70,9 +71,10 @@ export function encodeFrame(opcode: number, payload: Buffer, masked: boolean = f
 /**
  * Legge il frame websocket che si trova all'inizio di un buffer
  * @param data I dati in arrivo
+ * @param maxPayload La dimensione massima del payload, in byte
  * @returns Il frame, con una copia del payload, o null se i dati non lo contengono per intero
  */
-export function decodeFrame(data: Buffer): Frame | null {
+export function decodeFrame(data: Buffer, maxPayload: number = Infinity): Frame | null {
     if(data.length < 2)
         return null;
 
@@ -99,6 +101,10 @@ export function decodeFrame(data: Buffer): Frame | null {
         payloadLength = Number(data.readBigUInt64BE(offset));
         offset += 8;
     }
+
+    // Controllo la lunghezza dichiarata prima di accumulare i dati, altrimenti l'altro lato potrebbe esaurire la memoria
+    if(payloadLength > maxPayload)
+        throw new ProtocolError(1009, 'Message too big');
 
     // Estraggo la maschera, se presente
     const mask = masked ? data.subarray(offset, offset + 4) : undefined;

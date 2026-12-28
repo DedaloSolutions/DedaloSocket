@@ -5,6 +5,9 @@ import { MESSAGE, RESERVED_EVENTS, decodeData, decodeRequest, decodeResponse, en
 import ProtocolError from './protocol-error';
 import toError from './to-error';
 
+// Dimensione massima di un messaggio ricevuto, in byte, se non specificata
+export const DEFAULT_MAX_PAYLOAD = 1024 * 1024;
+
 export type Status = 'connecting' | 'handshake' | 'open' | 'closing' | 'closed';
 
 /**
@@ -14,7 +17,8 @@ export type Status = 'connecting' | 'handshake' | 'open' | 'closing' | 'closed';
 export default abstract class Connection {
     protected _status: Status = 'closed';
     protected socket?: Duplex;
-    private reader: FrameReader = new FrameReader();
+    protected maxPayload: number = DEFAULT_MAX_PAYLOAD;
+    private reader?: FrameReader;
 
     private requestId: number = 1;
     private pendingRequests: { [id: number]: (data: any) => void } = {};
@@ -151,7 +155,7 @@ export default abstract class Connection {
      */
     protected attach(socket: Duplex): void {
         this.socket = socket;
-        this.reader = new FrameReader();
+        this.reader = new FrameReader(this.maxPayload);
         this._status = 'handshake';
 
         socket.on('data', (data) => this.receive(data));
@@ -164,7 +168,7 @@ export default abstract class Connection {
      * @param data I dati in arrivo dal socket TCP
      */
     protected receive(data: Buffer): void {
-        this.reader.push(data);
+        this.reader!.push(data);
         this.receiveFrames().catch((error) => this.fail(error));
     }
 
@@ -175,7 +179,7 @@ export default abstract class Connection {
     private async receiveFrames(): Promise<void> {
         // Dopo la chiusura i dati vengono ignorati
         while(this._status !== 'closed') {
-            const frame = this.reader.next();
+            const frame = this.reader!.next();
 
             if(frame === null)
                 return;
@@ -197,7 +201,13 @@ export default abstract class Connection {
     protected fail(error: Error): void {
         this.raise('error', error);
 
-        if(error instanceof ProtocolError && this._status !== 'closing' && this._status !== 'closed')
+        if(!(error instanceof ProtocolError))
+            return;
+
+        // Se stavo già attendendo la chiusura non potrei comunque leggere la risposta
+        if(this._status === 'closing')
+            void this.close(error.code, error.message);
+        else if(this._status !== 'closed')
             this.disconnect(error.code, error.message, 0).catch((error) => this.raise('error', error));
     }
 

@@ -1,11 +1,24 @@
 import { Server as ServerHTTP } from 'http';
 import crypto from 'crypto';
-import Socket from './socket.class';
+import Socket, { SocketOptions } from './socket.class';
+
+/** Le opzioni applicate ad ogni connessione */
+export type ServerOptions = SocketOptions;
 
 export default class Server {
     public sockets: { [uuid: string]: Socket } = {};
     private handlers: { connection?: Array<(uuid: string, client: Socket, handshakeData: any) => Promise<void> | void> } = {};
 
+
+    /**
+     * @param options Opzionale. Le opzioni applicate ad ogni connessione
+     */
+    constructor(private readonly options: ServerOptions = {}) {}
+
+    /**
+     * Si mette in ascolto delle richieste di upgrade
+     * @param server Il server HTTP o HTTPS
+     */
     listen(server: ServerHTTP) {
         // Aggiungo l'evento di upgrade, per l'handshake standard tra WebSocket
         server.on('upgrade',
@@ -15,7 +28,7 @@ export default class Server {
                     socket.unshift(head);
 
                 // Creo un client e genero un uuid identificativo
-                const client = Socket.fromUpgradeRequest(req, socket);
+                const client = Socket.fromUpgradeRequest(req, socket, this.options);
                 const uuid = crypto.randomUUID();
 
                 // Se la creazione del client non va a buon fine, esco dalla funzione
