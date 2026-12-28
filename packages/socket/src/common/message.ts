@@ -12,6 +12,14 @@ export const MESSAGE = {
 } as const;
 
 /**
+ * L'id più alto, che occupa 4 byte
+ */
+export const MAX_ID = 0xffffffff;
+
+// Tipo (1 byte) e id (4 byte), presenti in richieste e risposte
+const HEADER_LENGTH = 5;
+
+/**
  * I nomi degli eventi gestiti dalle classi, che non possono essere usati per le richieste
  */
 export const RESERVED_EVENTS = ['handshake', 'open', 'error', 'close', '*'];
@@ -47,7 +55,19 @@ function assertLength(message: Buffer, length: number): void {
 }
 
 /**
- * Costruisce una richiesta: tipo (1 byte), id (1 byte), lunghezza del nome (1 byte), nome dell'evento, payload
+ * Costruisce la parte iniziale di richieste e risposte: tipo (1 byte) e id (4 byte, big endian)
+ */
+function encodeHeader(type: number, id: number): Buffer {
+    const header = Buffer.alloc(HEADER_LENGTH);
+
+    header.writeUInt8(type, 0);
+    header.writeUInt32BE(id, 1);
+
+    return header;
+}
+
+/**
+ * Costruisce una richiesta: tipo (1 byte), id (4 byte), lunghezza del nome (1 byte), nome dell'evento, payload
  * @param id L'id della richiesta; 0 se non serve una risposta
  * @param eventName Il nome dell'evento
  * @param payload Il dato da inviare con l'evento
@@ -55,7 +75,7 @@ function assertLength(message: Buffer, length: number): void {
 export function encodeRequest(id: number, eventName: string, payload: any): Buffer {
     const name = Buffer.from(eventName, 'utf-8');
 
-    return Buffer.concat([Buffer.from([MESSAGE.REQUEST, id, name.length]), name, encodeData(payload)]);
+    return Buffer.concat([encodeHeader(MESSAGE.REQUEST, id), Buffer.from([name.length]), name, encodeData(payload)]);
 }
 
 /**
@@ -63,23 +83,24 @@ export function encodeRequest(id: number, eventName: string, payload: any): Buff
  * @param message Il messaggio ricevuto
  */
 export function decodeRequest(message: Buffer): { id: number, eventName: string, payload: Buffer } {
-    assertLength(message, 3);
+    assertLength(message, HEADER_LENGTH + 1);
 
-    const id = message.readUInt8(1);
-    const nameEnd = 3 + message.readUInt8(2);
+    const id = message.readUInt32BE(1);
+    const nameStart = HEADER_LENGTH + 1;
+    const nameEnd = nameStart + message.readUInt8(HEADER_LENGTH);
 
     assertLength(message, nameEnd);
 
-    return { id, eventName: message.subarray(3, nameEnd).toString('utf-8'), payload: message.subarray(nameEnd) };
+    return { id, eventName: message.subarray(nameStart, nameEnd).toString('utf-8'), payload: message.subarray(nameEnd) };
 }
 
 /**
- * Costruisce una risposta: tipo (1 byte), id della richiesta (1 byte), payload
+ * Costruisce una risposta: tipo (1 byte), id della richiesta (4 byte), payload
  * @param id L'id della richiesta alla quale si risponde
  * @param payload Il dato da inviare come risposta
  */
 export function encodeResponse(id: number, payload: any): Buffer {
-    return Buffer.concat([Buffer.from([MESSAGE.RESPONSE, id]), encodeData(payload)]);
+    return Buffer.concat([encodeHeader(MESSAGE.RESPONSE, id), encodeData(payload)]);
 }
 
 /**
@@ -87,16 +108,16 @@ export function encodeResponse(id: number, payload: any): Buffer {
  * @param message Il messaggio ricevuto
  */
 export function decodeResponse(message: Buffer): { id: number, payload: Buffer } {
-    assertLength(message, 2);
+    assertLength(message, HEADER_LENGTH);
 
-    return { id: message.readUInt8(1), payload: message.subarray(2) };
+    return { id: message.readUInt32BE(1), payload: message.subarray(HEADER_LENGTH) };
 }
 
 /**
- * Costruisce la risposta ad una richiesta il cui handler è fallito: tipo (1 byte), id della richiesta (1 byte).
+ * Costruisce la risposta ad una richiesta il cui handler è fallito: tipo (1 byte), id della richiesta (4 byte).
  * Non contiene dettagli sull'errore, che potrebbero rivelare informazioni interne
  * @param id L'id della richiesta alla quale si risponde
  */
 export function encodeFailure(id: number): Buffer {
-    return Buffer.from([MESSAGE.FAILURE, id]);
+    return encodeHeader(MESSAGE.FAILURE, id);
 }

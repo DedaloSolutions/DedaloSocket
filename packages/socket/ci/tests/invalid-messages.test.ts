@@ -1,21 +1,8 @@
 import { Client } from '../../src';
+import { INVALID_MESSAGES as INVALID, readResponse, request } from '../helpers/messages';
 import { RawPeer, connectRaw, openRaw, sleep, startRawServer, until } from '../helpers/raw';
 import { trackRejections } from '../helpers/rejections';
 import { startServer } from '../helpers/server';
-
-const REQUEST = Buffer.from([2, 0, 1]);
-
-// Messaggi che non rispettano il protocollo e codice con il quale va chiusa la connessione
-const INVALID: Array<[string, Buffer, number]> = [
-    ['un frame binario vuoto', Buffer.alloc(0), 1002],
-    ['una richiesta troncata', Buffer.from([2, 0]), 1002],
-    ['una richiesta con il nome troncato', Buffer.from([2, 0, 5, 97]), 1002],
-    ['una risposta senza id', Buffer.from([3]), 1002],
-    ['un pong vuoto', Buffer.from([1]), 1002],
-    ['un tipo di messaggio sconosciuto', Buffer.from([200, 1, 2]), 1002],
-    ['una richiesta con un JSON non valido', Buffer.concat([REQUEST, Buffer.from('a{"b":')]), 1007],
-    ['una richiesta con un UTF-8 non valido', Buffer.concat([REQUEST, Buffer.from('a"'), Buffer.from([0xff, 0x22])]), 1007]
-];
 
 describe('Messaggi non validi ricevuti dal server',
     () => {
@@ -54,11 +41,11 @@ describe('Messaggi non validi ricevuti dal server',
                 const peer = await openRaw(server.port);
                 const received: any[] = [];
 
-                peer.send(Buffer.concat([Buffer.from([2, 1, name.length]), Buffer.from(name), Buffer.from('1')]));
-                expect((await peer.nextMessage(3)).subarray(2).toString()).toBe('null');
+                peer.send(request(1, name, 1));
+                expect(readResponse(await peer.nextMessage(3)).payload).toBe(null);
 
                 (await server.connection()).on(name, (data) => { received.push(data); });
-                peer.send(Buffer.concat([Buffer.from([2, 0, name.length]), Buffer.from(name), Buffer.from('2')]));
+                peer.send(request(0, name, 2));
                 await until(() => received.length === 1, 'in attesa dell\'evento');
                 expect(received).toEqual([2]);
             }
@@ -69,7 +56,7 @@ describe('Messaggi non validi ricevuti dal server',
                 const peer = await openRaw(server.port);
                 (await server.connection()).on('lento', () => sleep(30));
 
-                peer.send(Buffer.concat([Buffer.from([2, 1, 5]), Buffer.from('lento1')]));
+                peer.send(request(1, 'lento'));
                 await sleep(10);
                 peer.socket.destroy();
                 await sleep(50);
@@ -117,8 +104,8 @@ describe('Messaggi non validi ricevuti dal Client Node',
 
         test('Un evento di nome constructor è un evento come gli altri',
             async () => {
-                peer!.send(Buffer.concat([Buffer.from([2, 1, 11]), Buffer.from('constructor1')]));
-                expect((await peer!.nextMessage(3)).subarray(2, 6).toString()).toBe('null');
+                peer!.send(request(1, 'constructor'));
+                expect(readResponse(await peer!.nextMessage(3)).payload).toBe(null);
             }
         );
     }

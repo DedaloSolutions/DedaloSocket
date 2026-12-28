@@ -14,6 +14,14 @@ export const MESSAGE = {
 } as const;
 
 /**
+ * L'id più alto, che occupa 4 byte
+ */
+export const MAX_ID = 0xffffffff;
+
+// Tipo (1 byte) e id (4 byte), presenti in richieste e risposte
+const HEADER_LENGTH = 5;
+
+/**
  * I nomi degli eventi gestiti dalla classe, che non possono essere usati per le richieste
  */
 export const RESERVED_EVENTS = ['handshake', 'open', 'error', 'close', '*'];
@@ -65,7 +73,26 @@ function assertLength(message: Uint8Array, length: number): void {
 }
 
 /**
- * Costruisce una richiesta: tipo (1 byte), id (1 byte), lunghezza del nome (1 byte), nome dell'evento, payload
+ * Costruisce la parte iniziale di richieste e risposte: tipo (1 byte) e id (4 byte, big endian)
+ */
+function encodeHeader(type: number, id: number): Uint8Array {
+    const header = new Uint8Array(HEADER_LENGTH);
+
+    header[0] = type;
+    new DataView(header.buffer).setUint32(1, id);
+
+    return header;
+}
+
+/**
+ * Legge l'id di una richiesta o di una risposta
+ */
+function decodeId(message: Uint8Array): number {
+    return new DataView(message.buffer, message.byteOffset, message.byteLength).getUint32(1);
+}
+
+/**
+ * Costruisce una richiesta: tipo (1 byte), id (4 byte), lunghezza del nome (1 byte), nome dell'evento, payload
  * @param id L'id della richiesta; 0 se non serve una risposta
  * @param eventName Il nome dell'evento
  * @param payload Il dato da inviare con l'evento
@@ -73,7 +100,7 @@ function assertLength(message: Uint8Array, length: number): void {
 export function encodeRequest(id: number, eventName: string, payload: any): Uint8Array<ArrayBuffer> {
     const name = new TextEncoder().encode(eventName);
 
-    return concat([MESSAGE.REQUEST, id, name.length], name, encodeData(payload));
+    return concat(encodeHeader(MESSAGE.REQUEST, id), [name.length], name, encodeData(payload));
 }
 
 /**
@@ -81,22 +108,23 @@ export function encodeRequest(id: number, eventName: string, payload: any): Uint
  * @param message Il messaggio ricevuto
  */
 export function decodeRequest(message: Uint8Array): { id: number, eventName: string, payload: Uint8Array } {
-    assertLength(message, 3);
+    assertLength(message, HEADER_LENGTH + 1);
 
-    const nameEnd = 3 + message[2];
+    const nameStart = HEADER_LENGTH + 1;
+    const nameEnd = nameStart + message[HEADER_LENGTH];
 
     assertLength(message, nameEnd);
 
-    return { id: message[1], eventName: new TextDecoder().decode(message.subarray(3, nameEnd)), payload: message.subarray(nameEnd) };
+    return { id: decodeId(message), eventName: new TextDecoder().decode(message.subarray(nameStart, nameEnd)), payload: message.subarray(nameEnd) };
 }
 
 /**
- * Costruisce una risposta: tipo (1 byte), id della richiesta (1 byte), payload
+ * Costruisce una risposta: tipo (1 byte), id della richiesta (4 byte), payload
  * @param id L'id della richiesta alla quale si risponde
  * @param payload Il dato da inviare come risposta
  */
 export function encodeResponse(id: number, payload: any): Uint8Array<ArrayBuffer> {
-    return concat([MESSAGE.RESPONSE, id], encodeData(payload));
+    return concat(encodeHeader(MESSAGE.RESPONSE, id), encodeData(payload));
 }
 
 /**
@@ -104,16 +132,16 @@ export function encodeResponse(id: number, payload: any): Uint8Array<ArrayBuffer
  * @param message Il messaggio ricevuto
  */
 export function decodeResponse(message: Uint8Array): { id: number, payload: Uint8Array } {
-    assertLength(message, 2);
+    assertLength(message, HEADER_LENGTH);
 
-    return { id: message[1], payload: message.subarray(2) };
+    return { id: decodeId(message), payload: message.subarray(HEADER_LENGTH) };
 }
 
 /**
- * Costruisce la risposta ad una richiesta il cui handler è fallito: tipo (1 byte), id della richiesta (1 byte).
+ * Costruisce la risposta ad una richiesta il cui handler è fallito: tipo (1 byte), id della richiesta (4 byte).
  * Non contiene dettagli sull'errore, che potrebbero rivelare informazioni interne
  * @param id L'id della richiesta alla quale si risponde
  */
 export function encodeFailure(id: number): Uint8Array<ArrayBuffer> {
-    return concat([MESSAGE.FAILURE, id]);
+    return concat(encodeHeader(MESSAGE.FAILURE, id));
 }

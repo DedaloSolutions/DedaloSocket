@@ -1,8 +1,7 @@
 import { Client } from '../../src';
+import { INVALID_MESSAGES, readResponse, request, response } from '../../../socket/ci/helpers/messages';
 import { RawPeer, startRawServer, until } from '../../../socket/ci/helpers/raw';
 import { trackRejections } from '../../../socket/ci/helpers/rejections';
-
-const REQUEST = Buffer.from([2, 0, 1]);
 
 describe('Messaggi non validi ricevuti dal Client browser',
     () => {
@@ -30,20 +29,13 @@ describe('Messaggi non validi ricevuti dal Client browser',
 
         afterEach(async () => { await server.stop(); });
 
-        // Un browser può chiudere la connessione solo con il codice 1000 o con i codici da 3000 a 4999
-        test.each<[string, Buffer, number]>([
-            ['un frame binario vuoto', Buffer.alloc(0), 4002],
-            ['una richiesta troncata', Buffer.from([2, 0]), 4002],
-            ['una richiesta con il nome troncato', Buffer.from([2, 0, 5, 97]), 4002],
-            ['una risposta senza id', Buffer.from([3]), 4002],
-            ['un tipo di messaggio sconosciuto', Buffer.from([200, 1, 2]), 4002],
-            ['una richiesta con un JSON non valido', Buffer.concat([REQUEST, Buffer.from('a{"b":')]), 4007],
-            ['una richiesta con un UTF-8 non valido', Buffer.concat([REQUEST, Buffer.from('a"'), Buffer.from([0xff, 0x22])]), 4007]
-        ])('Con %s chiude la connessione',
+        // Un browser può chiudere la connessione solo con il codice 1000 o con i codici da 3000 a 4999: 1002 diventa 4002 e 1007 diventa 4007
+        // Il client non invia ping, quindi non ha motivo di leggere il contenuto dei pong
+        test.each(INVALID_MESSAGES.filter(([name]) => name !== 'un pong vuoto'))('Con %s chiude la connessione',
             async (_, message, code) => {
                 peer!.send(message);
 
-                expect((await peer!.nextClose()).code).toBe(code);
+                expect((await peer!.nextClose()).code).toBe(code + 3000);
                 expect(errors.length).toBe(1);
             }
         );
@@ -59,16 +51,16 @@ describe('Messaggi non validi ricevuti dal Client browser',
 
         test('Una risposta senza richiesta e un evento riservato generano un errore',
             async () => {
-                peer!.send(Buffer.concat([Buffer.from([3, 9]), Buffer.from('1')]));
-                peer!.send(Buffer.concat([Buffer.from([2, 0, 5]), Buffer.from('close1')]));
+                peer!.send(response(9));
+                peer!.send(request(0, 'close'));
                 await until(() => errors.length === 2, 'in attesa degli eventi error');
             }
         );
 
         test('Un evento di nome constructor è un evento come gli altri',
             async () => {
-                peer!.send(Buffer.concat([Buffer.from([2, 1, 11]), Buffer.from('constructor1')]));
-                expect((await peer!.nextMessage(3)).subarray(2).toString()).toBe('null');
+                peer!.send(request(1, 'constructor'));
+                expect(readResponse(await peer!.nextMessage(3)).payload).toBe(null);
             }
         );
     }

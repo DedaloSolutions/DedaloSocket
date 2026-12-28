@@ -1,7 +1,7 @@
 import { Duplex } from 'stream';
 import { Frame, OPCODE, encodeFrame } from './frame';
 import FrameReader from './frame-reader.class';
-import { MESSAGE, RESERVED_EVENTS, decodeData, decodeRequest, decodeResponse, encodeData, encodeFailure, encodeRequest, encodeResponse } from './message';
+import { MAX_ID, MESSAGE, RESERVED_EVENTS, decodeData, decodeRequest, decodeResponse, encodeData, encodeFailure, encodeRequest, encodeResponse } from './message';
 import ProtocolError from './protocol-error';
 import toError from './to-error';
 
@@ -24,7 +24,7 @@ export default abstract class Connection {
     private reader?: FrameReader;
 
     private requestId: number = 1;
-    private pendingRequests: { [id: number]: (data: any) => void } = {};
+    private pendingRequests: Map<number, (data: any) => void> = new Map();
 
     // Una Map, a differenza di un oggetto, non contiene proprietà ereditate come "constructor"
     private handlers: Map<string, Array<(data: any) => any>> = new Map();
@@ -390,7 +390,7 @@ export default abstract class Connection {
         const { id, payload } = decodeResponse(message);
 
         // Cerco la richiesta in sospeso
-        const resolve = this.pendingRequests[id];
+        const resolve = this.pendingRequests.get(id);
 
         if(resolve == undefined) {
             this.raise('error', new Error(`Received a response for id ${id} but no pending request was found`));
@@ -442,6 +442,17 @@ export default abstract class Connection {
 
 
     /**
+     * Funzione di supporto interna
+     * Genera l'id di una richiesta, saltando quelli ancora in attesa di risposta e lo 0, che indica una richiesta senza risposta
+     */
+    private nextRequestId(): number {
+        while(this.requestId > MAX_ID || this.pendingRequests.has(this.requestId))
+            this.requestId = this.requestId >= MAX_ID ? 1 : this.requestId + 1;
+
+        return this.requestId++;
+    }
+
+    /**
      * Solleva un'evento e invia la richiesta all'altro lato della connessione
      * @param eventName Il nome dell'evento
      * @param payload Il payload da mandare con l'evento; Sarà il primo parametro della funzione richiamata
@@ -462,21 +473,18 @@ export default abstract class Connection {
 
 
         // Ottengo un id univoco; 0 se non è presente un callback
-        const id = (callback == undefined) ? 0 : this.requestId;
+        const id = (callback == undefined) ? 0 : this.nextRequestId();
 
         // Costruisco il messaggio prima di registrare la richiesta, perché il payload potrebbe non essere convertibile in JSON
         const message = encodeRequest(id, eventName, payload);
 
         // Se è presente un callback
         if(callback != undefined) {
-            // Incremento il requestId fino a 255, evitando lo 0
-            this.requestId = ((this.requestId + 1) % 256) || 1;
-
             // Imposto il timeout per sollevare un'errore nel caso non ci fosse una risposta
             const timeout = setTimeout(
                 () => {
                     // Elimino la richiesta in sospeso
-                    delete this.pendingRequests[id];
+                    this.pendingRequests.delete(id);
 
                     // Richiamo il callback con un'errore
                     this.guard(() => callback(new Error('Timeout')));
@@ -484,13 +492,13 @@ export default abstract class Connection {
             requestTimeout);
 
             // Inserisco la richiesta in sospeso con la funzione di callback
-            this.pendingRequests[id] = (response: any) => {
+            this.pendingRequests.set(id, (response: any) => {
                 // Elimino il timeout
                 clearTimeout(timeout);
 
                 // Richiamo il callback con la risposta
                 this.guard(() => callback(response));
-            };
+            });
         }
 
         // Invio il frame
