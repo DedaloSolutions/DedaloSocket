@@ -54,8 +54,8 @@ Nei primi due casi un client remoto può terminare il processo del server.
 - [ ] **[R] Il pacchetto ESM non funziona:** l'import fallisce con `ERR_MODULE_NOT_FOUND`, perché mancano le estensioni `.js` e un `package.json` con `"type": "module"` in `dist/esm`. Dedalo Server risolve con `ci/esm.ts`
 - [ ] **[R] ESLint non analizza alcun file:** `eslint.config.mjs` usa il vecchio formato. Riscriverlo in formato flat
 - [ ] **[R] Dipendenze di sviluppo vulnerabili:** 19 segnalazioni di `npm audit` per pacchetto, di cui 2 critiche. Ripetere il controllo dopo la pulizia
-- [ ] Rimuovere `javascript-obfuscator` e lo script `obfuscate`
-- [ ] Rimuovere `ci/deploy` e lo script `publish`, che fa push su un altro repository
+- [ ] **Rimandato:** offuscamento (`javascript-obfuscator` e script `obfuscate`). Per ora resta: non rimuoverlo senza conferma
+- [x] Rimuovere `ci/deploy` e lo script `publish`, che faceva push su un altro repository
 - [ ] Rimuovere le dipendenze inutilizzate (`supertest`, `@types/ws`)
 
 ## 5. Test

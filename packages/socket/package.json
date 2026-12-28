@@ -15,8 +15,7 @@
     "compile:esm": "tsc --project tsconfig.esm.json",
     "compile:cjs": "tsc --project tsconfig.cjs.json",
     "obfuscate": "javascript-obfuscator dist -o dist --target node",
-    "build": "npm run lint && npm run test && npm run compile && npm run obfuscate",
-    "publish": "ts-node ./ci/deploy/index.ts"
+    "build": "npm run lint && npm run test && npm run compile && npm run obfuscate"
   },
   "keywords": [],
   "author": "Elia Ravera",
