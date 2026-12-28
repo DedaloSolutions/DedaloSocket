@@ -8,6 +8,8 @@ export default class Client {
 
     private url?: string;
     private reconnectTimeout?: number | null = null;
+    private reconnectTimer?: ReturnType<typeof setTimeout>;     // La riconnessione in attesa
+    private stopped: boolean = false;                           // Indica se l'utente ha chiesto la disconnessione
     private socket?: WebSocket;
 
     private handshake?: any;
@@ -60,6 +62,10 @@ export default class Client {
                     this.handshake = handshake;
 
 
+                // Annullo la riconnessione in attesa, sostituita da questa connessione
+                this.stopped = false;
+                this.cancelReconnect();
+
                 // Aggiorno il flag per l'handshake
                 this.waitingForHandshake = true;
 
@@ -78,71 +84,82 @@ export default class Client {
                 this.socket!.onerror = (event: Event) => this.raise('error', event);
                 this.socket!.onmessage = (event: MessageEvent) => this.receive(event.data);
                 this.socket!.onclose = (event: CloseEvent) => {
+                    // Il WebSocket non è più utilizzabile
+                    this.socket = undefined;
+
                     // Se è presente un timeout per l'heartbeat
                     if(this.heartbeatTimeout != undefined)
                         // Lo rimuovo
                         clearTimeout(this.heartbeatTimeout);
 
-                    // Se è presente un timeout di riconnessione e la disconnessione non è richiesta dal client
-                    if(this.reconnectTimeout != undefined)
+                    // Se è presente un timeout di riconnessione e la disconnessione non è stata richiesta dall'utente
+                    if(this.reconnectTimeout != undefined && !this.stopped)
                         // Imposto il timeout per la riconnessione
-                        setTimeout(() => this.connect().catch(() => { /* L'errore è già notificato dall'evento "error" */ }), this.reconnectTimeout!);
+                        this.reconnectTimer = setTimeout(() => this.connect().catch(() => { /* L'errore è già notificato dall'evento "error" */ }), this.reconnectTimeout);
 
                     // Sollevo l'evento
                     this.raise('close', event);
                 }
 
 
-                // Dichiaro le funzioni per la promise
-                const connected = () => { resolve(); cleanup(); } // Termino la promise alla connessione effettuata e avvio l'heartbeat
-                const error = (err: Event) => { reject(err); cleanup(); } // Sollevo un'errore nella promise
-
-                // Aggiungo i listener per la promise
-                this.socket!.addEventListener('open', connected, { once: true })
-                this.socket!.addEventListener('error', error, { once: true });
-
-                // Funzione di supporto per eliminare i listener correlati alla promise
-                const cleanup = () => {
-                    this.socket?.removeEventListener('open', connected);
-                    this.socket?.removeEventListener('error', error);
-                }
+                // Termino la promise alla connessione effettuata o fallita
+                this.socket.addEventListener('open', () => resolve(), { once: true });
+                this.socket.addEventListener('error', (event) => reject(event), { once: true });
             }
         )
     }
 
     /**
-     * Disconnette il WebSocket
+     * Disconnette il WebSocket, annullando anche la connessione in corso o la riconnessione in attesa
      * @param code Il codice di stato con il quale chiudere la connessione
      * @param reason La ragione per il quale la connessione è stata chiusa
      */
     public async disconnect(code: number = 1000, reason: string = ''): Promise<void> {
         return new Promise<void>(
             (resolve, reject) => {
+                // Se è in attesa una riconnessione, è sufficiente annullarla
+                if(this.cancelReconnect()) {
+                    this.stopped = true;
+                    return resolve();
+                }
+
                 // Mi assicuro che il WebSocket non sia già disconnesso
                 if(this.socket == undefined || this.socket.readyState === WebSocket.CLOSING || this.socket.readyState === WebSocket.CLOSED)
                     return reject(new Error('The WebSocket isn\'t connected or is already trying to close the connection'));
 
-                // Effettuo la richiesta di disconnessione
-                this.socket.close(code, reason);
+                // Termino la promise alla disconnessione effettuata; L'evento "close" segue sempre un eventuale errore.
+                // Interrompendo una connessione in corso l'evento può arrivare subito, quindi mi metto in ascolto prima di chiudere
+                const socket = this.socket;
+                const closed = () => resolve();
+                socket.addEventListener('close', closed, { once: true });
 
+                // Una chiusura volontaria non deve causare una riconnessione
+                this.stopped = true;
 
-                // Dichiaro le funzioni per la promise
-                const closed = () => { resolve(); cleanup(); } // Termino la promise alla disconnessione effettuata
-                const error = (err: Event) => { reject(err); cleanup(); } // Sollevo un'errore nella promise
-
-                // Aggiungo i listener per la promise
-                this.socket.addEventListener('close', closed, { once: true })
-                this.socket.addEventListener('error', error, { once: true });
-
-                // Funzione di supporto per eliminare i listener correlati alla promise
-                const cleanup = () => {
-                    this.socket?.removeEventListener('close', closed);
-                    this.socket?.removeEventListener('error', error);
+                try {
+                    socket.close(code, reason);
+                } catch (error) {
+                    // Il codice o la ragione non sono validi: la connessione resta aperta
+                    socket.removeEventListener('close', closed);
+                    this.stopped = false;
+                    reject(error as Error);
                 }
             }
         )
+    }
 
+    /**
+     * Funzione di supporto interna
+     * Annulla la riconnessione in attesa
+     * @returns Se era presente una riconnessione in attesa
+     */
+    private cancelReconnect(): boolean {
+        const pending = this.reconnectTimer != undefined;
 
+        clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = undefined;
+
+        return pending;
     }
 
     /**

@@ -19,9 +19,7 @@ describe('Riconnessione fallita del Client browser',
                 await server.stop();
 
                 await until(() => errors >= 3, 'in attesa di più tentativi');
-
-                // Interrompo i tentativi
-                (client as any).reconnectTimeout = null;
+                await client.disconnect();
             }
         );
     }

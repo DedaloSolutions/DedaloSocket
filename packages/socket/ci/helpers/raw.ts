@@ -5,6 +5,10 @@ import { AddressInfo } from 'net';
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const WAIT = Number(process.env.TEST_WAIT ?? 2000); // Tempo massimo di attesa di un dato, in ms
 
+// I server ancora aperti vanno chiusi anche se un test fallisce, altrimenti jest non termina
+const running = new Set<() => Promise<void>>();
+afterAll(async () => { await Promise.all([...running].map((stop) => stop())); });
+
 export interface RawFrame { fin: boolean, opcode: number, masked: boolean, payload: Buffer }
 
 /**
@@ -228,14 +232,19 @@ export async function startRawServer(onConnection: (peer: RawPeer) => void, { re
 
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
 
+    const stop = async () => {
+        running.delete(stop);
+        peers.forEach((peer) => peer.socket.destroy());
+        await new Promise((resolve) => server.close(resolve));
+    };
+
+    running.add(stop);
+
     return {
         peers,
         port: (server.address() as AddressInfo).port,
         url: `ws://127.0.0.1:${(server.address() as AddressInfo).port}`,
-        stop: async () => {
-            peers.forEach((peer) => peer.socket.destroy());
-            await new Promise((resolve) => server.close(resolve));
-        }
+        stop
     };
 }
 

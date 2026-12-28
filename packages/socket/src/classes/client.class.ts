@@ -30,6 +30,10 @@ export default class Client extends Connection {
     private handshake: any = null;
     private connectTimeout: number = DEFAULT_CONNECT_TIMEOUT;
 
+    private reconnectTimer?: NodeJS.Timeout;        // La riconnessione in attesa
+    private stopped: boolean = false;               // Indica se l'utente ha chiesto la disconnessione
+    private abort?: (error: Error) => void;         // Interrompe la connessione in corso
+
 
     constructor() {
         super(true);
@@ -49,6 +53,8 @@ export default class Client extends Connection {
 
             // Aggiorno lo stato
             this._status = 'connecting';
+            this.stopped = false;
+            this.cancelReconnect();
 
             // Imposto le informazioni dell'handshake e del timeout di riconnessione
             this.url = url;
@@ -94,22 +100,31 @@ export default class Client extends Connection {
                 delete this.socket;
             }
 
-            // Se è specificato un timeout per la riconnessione
-            if(this.reconnectTimeout != undefined)
-                setTimeout(
-                    () => {
-                        // Tento la riconnessione
-                        this.connect(this.url, { handshake: this.handshake, reconnectTimeout: this.reconnectTimeout, maxPayload: this.maxPayload, connectTimeout: this.connectTimeout }).catch(
-                            () => {
-                                // Ignoro l'eccezione sollevata
-                            }
-                        )
-                    },
-                this.reconnectTimeout);
+            this.scheduleReconnect();
 
             // Sollevo l'errore nella promise
             throw exception;
         }
+    }
+
+    /**
+     * Disconnette il websocket, annullando anche la connessione in corso o la riconnessione in attesa
+     * @param code Il codice di stato con il quale chiudere la connessione
+     * @param reason La ragione per il quale la connessione è stata chiusa
+     * @param timeout Opzionale. Il tempo massimo, in ms, per attendere il pacchetto di chiusura di risposta.
+     *                Se minore o uguale a 0, allora la connessione non attende il pacchetto di risposta e chiude immediatamente la connessione.
+     */
+    public async disconnect(code: number = 1000, reason: string = '', timeout: number = 5000): Promise<void> {
+        // Una chiusura volontaria non deve causare una riconnessione
+        this.stopped = true;
+
+        if(this.cancelReconnect())
+            return;
+
+        if(this.abort != undefined)
+            return this.abort(new Error('The connection was closed by disconnect'));
+
+        return super.disconnect(code, reason, timeout);
     }
 
     /**
@@ -125,7 +140,7 @@ export default class Client extends Connection {
 
         const failure = new Promise<never>(
             (_, reject) => {
-                onError = reject;
+                onError = this.abort = reject;
                 onClose = () => reject(new Error('The connection was closed before the end of the handshake'));
                 timeout = setTimeout(() => reject(new Error('Timeout while connecting')), this.connectTimeout);
 
@@ -137,6 +152,7 @@ export default class Client extends Connection {
         try {
             await Promise.race([phase, failure]);
         } finally {
+            this.abort = undefined;
             clearTimeout(timeout!);
             connection.off('error', onError!);
             connection.off('close', onClose!);
@@ -247,18 +263,41 @@ export default class Client extends Connection {
         // Chiudo la connessione
         await super.close(code, reason);
 
-        // Se è specificato un timeout per la riconnessione
-        if(this.reconnectTimeout != undefined)
-            setTimeout(
-                () => {
-                    // Tento la riconnessione
-                    this.connect(this.url, { handshake: this.handshake, reconnectTimeout: this.reconnectTimeout, maxPayload: this.maxPayload, connectTimeout: this.connectTimeout }).catch(
-                        () => {
-                            // Ignoro l'eccezione sollevata
-                        }
-                    )
-                },
-            this.reconnectTimeout)
+        this.scheduleReconnect();
+    }
+
+    /**
+     * Funzione di supporto interna
+     * Programma la riconnessione, se è prevista e se la connessione non è stata chiusa dall'utente
+     */
+    private scheduleReconnect(): void {
+        if(this.reconnectTimeout == undefined || this.stopped)
+            return;
+
+        this.reconnectTimer = setTimeout(
+            () => {
+                this.connect(this.url, {
+                    handshake: this.handshake,
+                    reconnectTimeout: this.reconnectTimeout,
+                    maxPayload: this.maxPayload,
+                    connectTimeout: this.connectTimeout
+                }).catch(() => { /* L'errore è già notificato dall'evento "error" */ });
+            },
+        this.reconnectTimeout);
+    }
+
+    /**
+     * Funzione di supporto interna
+     * Annulla la riconnessione in attesa
+     * @returns Se era presente una riconnessione in attesa
+     */
+    private cancelReconnect(): boolean {
+        const pending = this.reconnectTimer != undefined;
+
+        clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = undefined;
+
+        return pending;
     }
 
 
@@ -321,7 +360,7 @@ export default class Client extends Connection {
                     return;
 
                 // Il server non ha effettuato richieste di ping; mi disconnetto
-                this.disconnect().catch(() => {});
+                this.shutdown(1000, '', 5000).catch(() => {});
             },
         this.heartbeatInterval);
     }

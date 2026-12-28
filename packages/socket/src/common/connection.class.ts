@@ -64,6 +64,17 @@ export default abstract class Connection {
      *                Se minore o uguale a 0, allora la connessione non attende il pacchetto di risposta e chiude immediatamente la connessione.
      */
     public async disconnect(code: number = 1000, reason: string = '', timeout: number = 5000): Promise<void> {
+        return this.shutdown(code, reason, timeout);
+    }
+
+    /**
+     * Funzione di supporto interna
+     * Chiude la connessione; A differenza di disconnect può essere richiamata anche dalla libreria, senza che l'utente l'abbia richiesto
+     * @param code Il codice di stato con il quale chiudere la connessione
+     * @param reason La ragione per il quale la connessione è stata chiusa
+     * @param timeout Il tempo massimo, in ms, per attendere il pacchetto di chiusura di risposta, o 0 per non attenderlo
+     */
+    protected shutdown(code: number, reason: string, timeout: number): Promise<void> {
         return new Promise(
             (resolve, reject) => {
                 // Se il websocket è già disconnesso
@@ -208,7 +219,7 @@ export default abstract class Connection {
         if(this._status === 'closing')
             void this.close(error.code, error.message);
         else if(this._status !== 'closed')
-            this.disconnect(error.code, error.message, 0).catch((error) => this.raise('error', error));
+            this.shutdown(error.code, error.message, 0).catch((error) => this.raise('error', error));
     }
 
     /**
@@ -253,7 +264,7 @@ export default abstract class Connection {
                 const reason = payload.subarray(2).toString('utf-8');
 
                 // Invio un pacchetto di chiusura con le stesse informazioni e termino la connessione TCP
-                await this.disconnect(code, reason, 0);
+                await this.shutdown(code, reason, 0);
                 break;
             }
 

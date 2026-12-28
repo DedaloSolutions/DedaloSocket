@@ -28,7 +28,7 @@ Nei primi due casi un client remoto può terminare il processo del server.
 
 - [x] **[R] I messaggi frammentati non sono supportati.** Il bit FIN viene letto ma ignorato: il primo frammento è trattato come messaggio completo e fa cadere il server. Gestire FIN e opcode `0x0`.
 - [x] **[R] I messaggi arrivati insieme all'handshake vanno persi.** In Socket il `return` dopo l'handshake salta il resto del buffer. Lo stesso accade negli altri `return` di `receive()` **[L]**.
-- [ ] **[R] `disconnect()` non disconnette davvero.** Con `reconnectTimeout` impostato, entrambi i client si riconnettono anche dopo una chiusura volontaria. Distinguere chiusura volontaria e caduta, e annullare la riconnessione in attesa.
+- [x] **[R] `disconnect()` non disconnette davvero.** Con `reconnectTimeout` impostato, entrambi i client si riconnettono anche dopo una chiusura volontaria. Distinguere chiusura volontaria e caduta, e annullare la riconnessione in attesa.
 - [x] **[R] Il Client browser genera un errore non gestito quando fallisce una riconnessione.** Manca il `catch` su `this.connect()` in `onclose`; in Node termina il processo.
 - [x] **[R] `connect()` del Client Node può restare in attesa per sempre**, se il server chiude senza rispondere all'handshake. Gestire `close` ed `error` in questa fase e aggiungere un timeout.
 - [ ] **[R] Le connessioni che non completano l'handshake restano in `Server.sockets`.** Socket non ascolta `close` / `end` del socket TCP e il ping parte solo dopo l'handshake. Aggiungere gli ascoltatori e un timeout per l'handshake.
