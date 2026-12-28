@@ -85,7 +85,7 @@ Oggi c'è solo un "Hello world", con copertura allo 0%.
 - [x] Togliere `.DS_Store` da git e aggiungerlo a `.gitignore`, insieme a `coverage`
 - [x] Spostare gli `index.ts` dimostrativi in una cartella `example`
 - [x] Estrarre il codice duplicato tra Socket e Client Node (lettura e scrittura dei frame, eventi, richieste) in moduli comuni
-- [ ] Scrivere il README in inglese:
+- [x] Scrivere il README in inglese:
   - scopo dichiarato: progetto didattico; in produzione usare `ws` o Socket.IO
   - nessuna compatibilità con Socket.IO
   - installazione ed esempio minimo per server e client
