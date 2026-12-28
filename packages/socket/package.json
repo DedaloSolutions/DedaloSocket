@@ -21,7 +21,7 @@
   },
   "keywords": [],
   "author": "Elia Ravera",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "description": "",
   "devDependencies": {
     "@types/jest": "^29.5.14",

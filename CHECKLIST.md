@@ -79,7 +79,7 @@ Oggi c'è solo un "Hello world", con copertura allo 0%.
 - [x] **Email nei commit:** può diventare pubblica
 
 ### Da fare
-- [ ] Sostituire la licenza proprietaria con MIT, in `LICENSE` e nel campo `license` (oggi `UNLICENSED`)
+- [x] Sostituire la licenza proprietaria con MIT, in `LICENSE` e nel campo `license` (oggi `UNLICENSED`)
 - [ ] Completare i `package.json`: descrizione, parole chiave, `engines`, `files`, URL del repository
 - [x] Rinominare pacchetti e cartelle in base ai nuovi nomi
 - [x] Togliere `.DS_Store` da git e aggiungerlo a `.gitignore`, insieme a `coverage`
