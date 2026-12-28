@@ -21,7 +21,7 @@ Nei primi due casi un client remoto può terminare il processo del server.
   - Applicare la stessa gestione degli errori ai due client **[L]**
 - [x] **[R] Un errore in un handler dell'utente fa cadere il server.** Va intercettato e notificato con l'evento `error`. Decidere cosa riceve chi attende una risposta: oggi il protocollo non prevede risposte di errore.
 - [x] **[R] I messaggi divisi in più pacchetti TCP non vengono ricomposti.** Socket e Client Node (qui **[L]**) presumono che ogni evento `data` contenga frame completi. Serve un buffer che accumuli i dati fino al frame intero.
-- [ ] **[R] I messaggi del server da 64 KB in su sono corrotti.** In `send()` di Socket la lunghezza usa `>>`, che lavora su 32 bit: per 70.006 byte invia `0001117600011176`. Usare `writeBigUInt64BE`, come già fa il Client Node.
+- [x] **[R] I messaggi del server da 64 KB in su sono corrotti.** In `send()` di Socket la lunghezza usa `>>`, che lavora su 32 bit: per 70.006 byte invia `0001117600011176`. Usare `writeBigUInt64BE`, come già fa il Client Node.
 - [ ] **[L] Nessun limite alla dimensione dei messaggi.** Aggiungere `maxPayload` insieme al buffer del punto precedente, altrimenti un client può esaurire la memoria.
 
 ## 2. Bug importanti

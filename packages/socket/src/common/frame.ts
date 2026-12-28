@@ -53,12 +53,7 @@ export function encodeFrame(opcode: number, payload: Buffer, masked: boolean = f
     } else {
         header = Buffer.from([0, maskBit | 127, 0, 0, 0, 0, 0, 0, 0, 0]);
 
-        if(masked)
-            header.writeBigUInt64BE(BigInt(payload.length), 2);
-        else
-            // TODO: lo shift lavora su 32 bit, la lunghezza risulta errata
-            for(let i = 0; i < 8; i++)
-                header[2 + i] = (payload.length >> ((7 - i) * 8)) & 0xff;
+        header.writeBigUInt64BE(BigInt(payload.length), 2);
     }
 
     // Il primo byte contiene il bit di FIN, che indica che il messaggio termina con questo frame, e l'opcode

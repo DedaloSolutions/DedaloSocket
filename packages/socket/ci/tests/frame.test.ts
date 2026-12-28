@@ -15,7 +15,9 @@ describe('Scrittura dei frame',
             [0, '00'],
             [125, '7d'],
             [126, '7e007e'],
-            [65535, '7effff']
+            [65535, '7effff'],
+            [65536, '7f0000000000010000'],
+            [70006, '7f0000000000011176']
         ])('Scrive la lunghezza di un payload da %i byte',
             (length, expected) => {
                 const frame = encodeFrame(OPCODE.BINARY, Buffer.alloc(length, 1));

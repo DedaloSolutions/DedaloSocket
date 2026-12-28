@@ -52,6 +52,18 @@ describe('Server e Client Node',
             }
         );
 
+        test.each([125, 126, 65535, 65536, 200000])('Scambia messaggi da %i caratteri in entrambe le direzioni',
+            async (length) => {
+                const text = 'x'.repeat(length);
+                const socket = await server.connection();
+                socket.on('echo', (data) => data);
+                client.on('echo', (data) => data);
+
+                expect(await request(client, 'echo', text) === text).toBe(true);
+                expect(await request(socket, 'echo', text) === text).toBe(true);
+            }
+        );
+
         test('Consegna gli eventi senza risposta',
             async () => {
                 const received: any[] = [];
