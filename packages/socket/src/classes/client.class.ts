@@ -3,7 +3,6 @@ import net from 'net';
 import tls from 'tls';
 import Connection from '../common/connection.class';
 import { MESSAGE } from '../common/message';
-import { OPCODE } from '../common/frame';
 
 export default class Client extends Connection {
     private heartbeatInterval: number = (10 * 1000) + 500;  // L'intervallo nel quale il server manda un ping + l'intervallo di trasporto dal client al server
@@ -267,7 +266,7 @@ export default class Client extends Connection {
         payload.copy(frame, 1);
 
         // Invio il payload
-        this.send(OPCODE.BINARY, frame);
+        this.post(frame);
 
         // Richiamo la funzione per verificare la stabilità della connessione
         this.checkHeartbeat();

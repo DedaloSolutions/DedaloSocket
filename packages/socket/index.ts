@@ -2,7 +2,7 @@ import { createServer } from 'http';
 import { Server } from './src';
 
 
-(
+void (
     async () => {
         const server = createServer(
             (req, res) => {

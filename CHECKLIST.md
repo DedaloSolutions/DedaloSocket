@@ -15,7 +15,7 @@ Abbreviazioni: **Socket** = `packages/socket/src/classes/socket.class.ts`, **Cli
 
 Nei primi due casi un client remoto può terminare il processo del server.
 
-- [ ] **[R] Un messaggio non valido fa cadere il server.** `receive()` è asincrona e nessuno ne gestisce gli errori. Bastano un JSON non valido, un frame binario vuoto o un evento di nome `constructor` (`handlers` è un oggetto normale ed eredita le proprietà di `Object`).
+- [x] **[R] Un messaggio non valido fa cadere il server.** `receive()` è asincrona e nessuno ne gestisce gli errori. Bastano un JSON non valido, un frame binario vuoto o un evento di nome `constructor` (`handlers` è un oggetto normale ed eredita le proprietà di `Object`).
   - Gestire gli errori di `receive()`, chiudendo la connessione con un codice adeguato (1002 o 1007)
   - Usare una `Map` per gli handler, in tutte e tre le classi
   - Applicare la stessa gestione degli errori ai due client **[L]**

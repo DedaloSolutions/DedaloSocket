@@ -98,7 +98,7 @@ export default class Server {
         // Per ogni handler, lo richiamo con il testo specificato
         for(const handler of handlers) {
             // Richiamo l'handler
-            handler.call(undefined, ...[uuid, client, handshakeData]);
+            void handler.call(undefined, ...[uuid, client, handshakeData]);
         }
     }
 }

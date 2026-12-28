@@ -3,7 +3,7 @@ import net from 'net';
 import { AddressInfo } from 'net';
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
-const WAIT = 2 * 1000; // Tempo massimo di attesa di un dato, in ms
+const WAIT = Number(process.env.TEST_WAIT ?? 2000); // Tempo massimo di attesa di un dato, in ms
 
 export interface RawFrame { fin: boolean, opcode: number, masked: boolean, payload: Buffer }
 

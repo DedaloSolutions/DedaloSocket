@@ -3,7 +3,7 @@ import internal from 'stream';
 import crypto from 'crypto';
 import Connection from '../common/connection.class';
 import { MESSAGE } from '../common/message';
-import { OPCODE } from '../common/frame';
+import ProtocolError from '../common/protocol-error';
 
 export default class Socket extends Connection {
     private readonly pingInterval: number = 5 * 1000;  // Ogni quanto inviare un segnale di ping, in ms, dall'ultimo messaggio ricevuto
@@ -51,7 +51,7 @@ export default class Socket extends Connection {
         this._status = 'open';
 
         // Avvio il ping per controllare la stabilità della connessione
-        this.checkHeartbeat();
+        void this.checkHeartbeat();
     }
 
     /**
@@ -60,8 +60,11 @@ export default class Socket extends Connection {
      * @param payload Il contenuto del ping, ovvero il suo id
      */
     protected receivePong(payload: Buffer): void {
+        if(payload.length === 0)
+            throw new ProtocolError(1002, 'Truncated message');
+
         // Cerco il callback per terminare la richiesta di ping con successo
-        const resolve = this.pingRequests[payload.readUInt8(0)];
+        const resolve = this.pingRequests[payload[0]];
 
         // Se non ho trovato la richiesta corrispondente
         if(resolve == undefined) {
@@ -96,7 +99,7 @@ export default class Socket extends Connection {
                         delete this.pingRequests[id];
 
                         // Chiudo la connessione forzatamente
-                        this.close();
+                        void this.close();
 
                         // Sollevo un'errore all'interno della promise
                         resolve(false);
@@ -122,14 +125,14 @@ export default class Socket extends Connection {
                                 return;
 
                             // Altrimenti procedo con il ping
-                            this.checkHeartbeat();
+                            void this.checkHeartbeat();
                         },
                     this.pingInterval)
                 }
 
 
                 // Invio il ping
-                this.send(OPCODE.BINARY, Buffer.from([MESSAGE.PING, id]));
+                this.post(Buffer.from([MESSAGE.PING, id]));
             }
         );
     }

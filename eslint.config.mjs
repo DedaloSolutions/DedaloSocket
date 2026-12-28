@@ -31,6 +31,13 @@ export default tseslint.config(
         }
     },
 
+    // Una promise senza gestione degli errori può terminare il processo di chi usa la libreria
+    {
+        files: ['packages/**/*.ts'],
+        languageOptions: { parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname } },
+        rules: { '@typescript-eslint/no-floating-promises': 'error' }
+    },
+
     // Negli esempi e negli script la console è l'unico modo di mostrare qualcosa
     {
         files: ['packages/*/index.ts', 'packages/*/ci/**', 'ci/**'],

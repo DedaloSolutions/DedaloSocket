@@ -1,6 +1,7 @@
 import { Duplex } from 'stream';
 import { OPCODE, decodeFrame, encodeFrame } from './frame';
 import { MESSAGE, RESERVED_EVENTS, decodeData, decodeRequest, decodeResponse, encodeData, encodeRequest, encodeResponse } from './message';
+import ProtocolError from './protocol-error';
 
 export type Status = 'connecting' | 'handshake' | 'open' | 'closing' | 'closed';
 
@@ -15,7 +16,8 @@ export default abstract class Connection {
     private requestId: number = 1;
     private pendingRequests: { [id: number]: (data: any) => void } = {};
 
-    private handlers: { [eventName: string]: Array<(data: any) => any> } = {};
+    // Una Map, a differenza di un oggetto, non contiene proprietà ereditate come "constructor"
+    private handlers: Map<string, Array<(data: any) => any>> = new Map();
 
 
     /**
@@ -36,7 +38,7 @@ export default abstract class Connection {
      * @param payload Il contenuto del ping, da restituire nel pong
      */
     protected receivePing(payload: Buffer): void {
-        this.send(OPCODE.BINARY, Buffer.concat([Buffer.from([MESSAGE.PONG]), payload]));
+        this.post(Buffer.concat([Buffer.from([MESSAGE.PONG]), payload]));
     }
 
     /**
@@ -83,7 +85,7 @@ export default abstract class Connection {
                         // Controllo se il dato ricevuto è un frame di chiusura (opcode 0x88)
                         if(data[0] === 0x88) {
                             // Chiudo la connessione
-                            this.close(code, reason);
+                            void this.close(code, reason);
 
                             // Termino la promise
                             resolve();
@@ -99,7 +101,7 @@ export default abstract class Connection {
                     setTimeout(
                         () => {
                             // Chiudo la connessione
-                            this.close(code, reason);
+                            void this.close(code, reason);
 
                             // Sollevo un'eccezione
                             reject(new Error('Timeout waiting for close frame acknowledgment.'));
@@ -107,7 +109,7 @@ export default abstract class Connection {
                     timeout);
                 } else {
                     // Altrimenti chiudo immediatamente la connessione
-                    this.close(code, reason);
+                    void this.close(code, reason);
 
                     // Termino la promise
                     resolve();
@@ -144,7 +146,29 @@ export default abstract class Connection {
      * Decodifica i dati in arrivo secondo il protocollo websocket
      * @param rawData I dati in arrivo dal websocket
      */
-    protected async receive(rawData: Buffer): Promise<void> {
+    protected receive(rawData: Buffer): void {
+        this.receiveFrame(rawData).catch((error) => this.fail(error));
+    }
+
+    /**
+     * Funzione di supporto interna
+     * Gestisce un errore avvenuto durante la lettura o la scrittura dei dati.
+     * Se la causa sono dati non validi chiude la connessione, perché quelli successivi non sarebbero attendibili.
+     * @param error L'errore
+     */
+    protected fail(error: Error): void {
+        this.raise('error', error);
+
+        if(error instanceof ProtocolError && this._status !== 'closing' && this._status !== 'closed')
+            this.disconnect(error.code, error.message, 0).catch((error) => this.raise('error', error));
+    }
+
+    /**
+     * Funzione di supporto interna
+     * Gestisce il primo frame contenuto nei dati e, se presenti, i successivi
+     * @param rawData I dati in arrivo dal websocket
+     */
+    private async receiveFrame(rawData: Buffer): Promise<void> {
         // Verifico che il socket sia aperto
         if(this._status === 'closed')
             // Ignoro il pacchetto
@@ -172,7 +196,7 @@ export default abstract class Connection {
 
             case OPCODE.PING:
                 // La richiesta è di tipo 'Ping', rispondo con un 'Pong' con lo stesso payload
-                this.send(OPCODE.PONG, payload);
+                await this.send(OPCODE.PONG, payload);
                 break;
 
             case OPCODE.PONG:
@@ -189,7 +213,7 @@ export default abstract class Connection {
                 const reason = payload.subarray(2).toString('utf-8');
 
                 // Invio un pacchetto di chiusura con le stesse informazioni e termino la connessione TCP
-                this.disconnect(code, reason, 0);
+                await this.disconnect(code, reason, 0);
                 break;
             }
 
@@ -210,7 +234,7 @@ export default abstract class Connection {
      */
     private async receiveMessage(message: Buffer): Promise<void> {
         // Il primo byte contiene il tipo di messaggio
-        switch(message.readUInt8(0)) {
+        switch(message[0]) {
             case MESSAGE.PING:
                 this.receivePing(message.subarray(1));
                 break;
@@ -226,6 +250,9 @@ export default abstract class Connection {
             case MESSAGE.RESPONSE:
                 this.receiveResponse(message);
                 break;
+
+            default:
+                throw new ProtocolError(1002, message.length === 0 ? 'Empty message' : 'Unknown message type');
         }
     }
 
@@ -248,7 +275,7 @@ export default abstract class Connection {
         // Dichiaro la variabile che conterrà il risultato: vale il primo handler che ne restituisce uno
         let result: any;
 
-        for(const handler of this.handlers[eventName] ?? []) {
+        for(const handler of this.handlers.get(eventName) ?? []) {
             // Richiamo l'handler
             const handlerResult = await handler.call(undefined, payload);
 
@@ -323,11 +350,20 @@ export default abstract class Connection {
 
     /**
      * Funzione di supporto interna
+     * Invia un messaggio senza attendere il termine dell'invio; Un eventuale errore viene notificato con l'evento "error"
+     * @param message Il messaggio da inviare
+     */
+    protected post(message: Buffer): void {
+        this.send(OPCODE.BINARY, message).catch((error) => this.fail(error));
+    }
+
+    /**
+     * Funzione di supporto interna
      * Invia i dati di handshake
      * @param data I dati da inviare
      */
-    protected sendHandshake(data: any): Promise<void> {
-        return this.send(OPCODE.BINARY, encodeData(data));
+    protected sendHandshake(data: any): void {
+        this.post(encodeData(data));
     }
 
 
@@ -366,7 +402,7 @@ export default abstract class Connection {
                     delete this.pendingRequests[id];
 
                     // Richiamo il callback con un'errore
-                    callback.call(undefined, new Error('Timeout'));
+                    void callback.call(undefined, new Error('Timeout'));
                 },
             requestTimeout);
 
@@ -376,7 +412,7 @@ export default abstract class Connection {
                 clearTimeout(timeout);
 
                 // Richiamo il callback con la risposta
-                callback.call(undefined, response);
+                void callback.call(undefined, response);
             };
         }
 
@@ -390,12 +426,8 @@ export default abstract class Connection {
      * @param handler La funzione da richiamare all'emmissione dell'evento
      */
     public on(type: string, handler: (data: any) => any): void {
-        // Mi assicuro che l'array sia inizializzato
-        if(this.handlers[type] == undefined)
-            this.handlers[type] = [];
-
-        // Aggiungo l'handler all'oggetto
-        this.handlers[type].push(handler);
+        // Aggiungo l'handler a quelli già presenti
+        this.handlers.set(type, [...this.handlers.get(type) ?? [], handler]);
     }
 
     /**
@@ -407,14 +439,14 @@ export default abstract class Connection {
         // Se non è presente un handler da eliminare
         if(handler == undefined) {
             // Rimuovo tutti gli handler del tipo specificato
-            this.handlers[type] = [];
+            this.handlers.delete(type);
 
             // Esco dalla funzione
             return;
         }
 
-        // Trovo l'indice dell'handler
-        const handlers = this.handlers[type] ?? [];
+        // Trovo l'indice dell'handler; Uso una copia per non alterare un'eventuale iterazione in corso
+        const handlers = [...this.handlers.get(type) ?? []];
         const index = handlers.indexOf(handler);
 
         // Se non l'ho trovato
@@ -423,6 +455,7 @@ export default abstract class Connection {
 
         // Rimuovo l'handler
         handlers.splice(index, 1);
+        this.handlers.set(type, handlers);
     }
 
     /**
@@ -435,7 +468,7 @@ export default abstract class Connection {
     protected raise(type: 'error', data: Error): void;
     protected raise(type: 'close', data: { code: number, reason: string }): void;
     protected raise(type: string, data: any): void {
-        for(const handler of this.handlers[type] ?? [])
+        for(const handler of this.handlers.get(type) ?? [])
             handler(data);
     }
 }

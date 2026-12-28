@@ -1,7 +1,7 @@
 import { Client } from './src';
 
 
-(
+void (
     async () => {
         try {
             // Istanzio il client

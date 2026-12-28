@@ -1,3 +1,5 @@
+import ProtocolError from './protocol-error';
+
 /**
  * I tipi di messaggio scambiati dopo l'handshake; Ognuno viaggia in un messaggio websocket binario ed è indicato dal primo byte
  */
@@ -26,7 +28,21 @@ export function encodeData(data: any): Buffer {
  * @param data Il Buffer da decodificare
  */
 export function decodeData(data: Buffer): any {
-    return JSON.parse(data.toString('utf-8'));
+    try {
+        return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(data));
+    } catch {
+        throw new ProtocolError(1007, 'Invalid JSON');
+    }
+}
+
+/**
+ * Verifica che un messaggio contenga almeno i byte richiesti
+ * @param message Il messaggio ricevuto
+ * @param length Il numero minimo di byte
+ */
+function assertLength(message: Buffer, length: number): void {
+    if(message.length < length)
+        throw new ProtocolError(1002, 'Truncated message');
 }
 
 /**
@@ -46,8 +62,12 @@ export function encodeRequest(id: number, eventName: string, payload: any): Buff
  * @param message Il messaggio ricevuto
  */
 export function decodeRequest(message: Buffer): { id: number, eventName: string, payload: Buffer } {
+    assertLength(message, 3);
+
     const id = message.readUInt8(1);
     const nameEnd = 3 + message.readUInt8(2);
+
+    assertLength(message, nameEnd);
 
     return { id, eventName: message.subarray(3, nameEnd).toString('utf-8'), payload: message.subarray(nameEnd) };
 }
@@ -66,5 +86,7 @@ export function encodeResponse(id: number, payload: any): Buffer {
  * @param message Il messaggio ricevuto
  */
 export function decodeResponse(message: Buffer): { id: number, payload: Buffer } {
+    assertLength(message, 2);
+
     return { id: message.readUInt8(1), payload: message.subarray(2) };
 }
